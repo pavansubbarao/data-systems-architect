@@ -32,11 +32,41 @@ def run(tmp_path):
     srv.shutdown()
 
 def test_race_is_found_and_replayed(run):
-    code, res = run("unsafe", "--mode", "pause"); assert code == 1 and [k for k, _ in res[0]["leads"]] == [1]
-    code, again = run("unsafe", "--only", "pause:1"); assert code == 1 and again[0]["leads"] == res[0]["leads"]
+    code, res = run("unsafe", "--mode", "pause"); assert code == 1 and [x["at"] for x in res[0]["leads"]] == [1] and res[0]["leads"][0]["steady"]
+    code, again = run("unsafe", "--only", "pause:1"); assert code == 1 and again[0]["leads"][0]["outcome"] == res[0]["leads"][0]["outcome"]
 def test_atomic_update_is_quiet(run): assert run("safe", "--mode", "pause")[0] == 0
 def test_kill_before_delivery_is_harmless_here(run): assert run("safe", "--mode", "kill")[0] == 0
 def test_lost_reply_means_done_twice(run):
-    code, res = run("safe", "--mode", "lost"); assert code == 1 and '"2"' in res[0]["leads"][0][1]
+    code, res = run("safe", "--mode", "lost"); assert code == 1 and '"2"' in res[0]["leads"][0]["outcome"]
 def test_own_rule(run): assert run("safe", "--mode", "lost", "--good", '"[12]"')[0] == 0
+def test_cross_and_third_worker(run):
+    assert run("unsafe", "--mode", "cross")[0] == 1
+    code, res = run("safe", "--mode", "pause", "--c", "exit 0"); assert code == 0 and "A then B then C" in str(res[0]["normal"])
+def test_failure_can_be_shown_and_repeated(run, tmp_path):
+    page, script = tmp_path / "r.html", tmp_path / "t.sh"
+    code, res = run("unsafe", "--mode", "pause", "--show", str(page), "--write-test", str(script)); steps = res[0]["leads"][0]["story"]
+    kinds = [s["kind"] for s in steps]; assert "pause" in kinds and kinds.index("pause") < kinds.index("go") and any(s["who"] == "B" and s["text"] == "set 1" for s in steps)
+    assert "Failure replay" in page.read_text() and subprocess.run([str(script)], env={**os.environ, "WIRE_TEST": TOOL}, capture_output=True).returncode == 1
+def test_unsteady_outcome_is_refused(run):
+    code, why = run("safe", "--observe", "date +%N"); assert code == 2 and "two different outcomes" in why
+def test_only_this_machine(run):
+    code, why = run("safe", "--to", "192.0.2.1:5432"); assert code == 2 and "not a server on this machine" in why
+def test_plan_tries_every_pair(run, tmp_path):
+    p = tmp_path / "p.json"; p.write_text(json.dumps({"actions": {"one": f'"{sys.executable}" "{tmp_path / "unsafe"}.py"', "two": f'"{sys.executable}" "{tmp_path / "safe"}.py"'}}))
+    code, res = run("safe", "--mode", "pause", "--plan", str(p)); assert code == 1 and [r["pair"] for r in res if r["leads"]] == ["one + one", "one + two"]
+def test_running_server(run, tmp_path):
+    (tmp_path / "srv.py").write_text(CLIENT.replace("def ask", "import threading;L=threading.Lock()\ndef ask") + """
+from http.server import *
+used = set()
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        ok = "x" not in used
+        if ok:
+            k = socket.create_connection(("127.0.0.1", int(os.environ["PORT"]))); k.sendall(b"get\\n"); k.recv(9); k.close(); used.add("x")
+        self.send_response(200); self.end_headers(); self.wfile.write(b"yes" if ok else b"no")
+ThreadingHTTPServer(("127.0.0.1", int(os.environ["APP_PORT"])), H).serve_forever()""")
+    (tmp_path / "call.py").write_text('import os,urllib.request as u;print(u.urlopen("http://127.0.0.1:"+os.environ["APP_PORT"]).read().decode())')
+    code, res = run("call", "--mode", "pause", "--service", f'exec "{sys.executable}" "{tmp_path / "srv"}.py"')
+    assert code == 1 and '"A": ["ok", "yes"], "B": ["ok", "yes"]' in res[0]["leads"][0]["outcome"]
 def test_program_that_fails_alone_is_refused(run): assert run("broken")[0] == 2

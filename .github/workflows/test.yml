@@ -17,3 +17,10 @@ jobs:
           setup: redis-cli -p $PORT set stock 10
           a: node examples/languages/sell_fixed.js
           observe: redis-cli -p $PORT get stock
+      - name: A real web app, before and after its fix
+        run: |
+          try() { python3 scripts/wire_test.py --to 127.0.0.1:6379 --service "$1" --setup 'redis-cli -p $PORT set price 5' --a 'curl -s --max-time 20 127.0.0.1:$APP_PORT/redeem/XMAS' --observe 'echo -' --mode pause; }
+          try "node examples/webapp/coupon.js" && exit 1 || [ $? = 1 ]
+          try "FIXED=1 node examples/webapp/coupon.js"
+      - name: Every pair of shop actions
+        run: python3 scripts/wire_test.py --plan examples/shop_plan.json && exit 1 || [ $? = 1 ]

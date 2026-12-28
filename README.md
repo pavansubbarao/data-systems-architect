@@ -22,13 +22,32 @@ python3 scripts/wire_test.py --to 127.0.0.1:6379 --mode pause \
 ```
 
 ```
-pause (B let in): 2 trips tried, 1 gave a bad outcome
+pause (others let in): 2 gaps tried, 1 gave a bad outcome
   normal  A then B, B then A: {"A": ["ok", "sold"], "B": ["ok", "sold"], "state": "8"}
   LEAD    {"A": ["ok", "sold"], "B": ["ok", "sold"], "state": "9"}
-          at trip 1. Replay: --only pause:1
+          at trip 1, steady. Replay: --only pause:1
+
+          What happened at pause:1
+            A     sends GET stock
+            A     gets  $2 · 10
+            --    Worker A is paused here. Not sent yet: SET stock 9
+              B   sends GET stock
+              B   gets  $2 · 10
+              B   sends SET stock 9
+              B   ok: sold
+            --    Worker A goes on
+            A     sends SET stock 9
+            A     ok: sold
 ```
 
-Two items were sold, but the stock went down by one.
+Two items were sold, but the stock went down by one. (Shortened here.)
+
+## It shows the problem
+
+- `--show replay.html` writes one web page that **plays the failure step by step**, with the real messages. Send it to someone who does not believe you.
+- `--write-test test.sh` writes a script that fails while the bug is there and passes once it is fixed.
+
+The page holds what your program sent. Sign-in messages are left out, but look before you share it.
 
 ## Why it works for any language
 
@@ -38,11 +57,18 @@ Programs change shared data by talking to a server: Postgres, MySQL, Redis, a me
 |---|---|---|
 | What if someone else gets in here? | `pause`: hold the message, run the second worker, go on | A lock, or one atomic step |
 | What if we die before this is sent? | `kill`: stop the program, run it again | One transaction |
+| What if both stop halfway? | `cross`: hold one, then the other, let both finish | Lock in one fixed order, or one atomic step |
 | What if it worked but we never heard? | `lost`: deliver, drop the reply, run it again | An idempotency key |
+
+## Test a running app, and every pair of actions
+
+`--service "node server.js"` starts your real server and overlaps two requests inside it. It also shows races in the server's own memory, such as a coupon used twice. Try [examples/webapp](examples/webapp).
+
+`--plan actions.json` takes a list of actions and tests **every pair**. In [examples/shop_plan.json](examples/shop_plan.json) it finds that selling while restocking also loses stock, which is easy to forget.
 
 `examples/languages/try_all.sh` runs the same bug in JavaScript, Go, Rust, Java, Ruby, PHP and Bash.
 
-For Python there is also `scripts/gap_test.py`. It works line by line, so it can see races in memory, and it covers threads, asyncio and killed processes.
+For Python there is also `scripts/gap_test.py`. It works line by line, or with `fine=True` inside a line, so it can see races in memory. It covers threads, asyncio, a third worker and killed processes, and `show(...)` writes the same replay page.
 
 ## Two real bugs, before and after
 
@@ -103,9 +129,10 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 
 ## Limits, so you can trust the rest
 
-- **You choose the actions.** The testers show whether a pair of actions is safe. They do not know which pairs matter.
-- **Not visible:** a race inside one database call, three workers at once, or machines whose clocks disagree. No lead does not mean no bug.
-- **The wire tester sees round trips only.** A race in memory needs a tool for that language. For Python that is `gap_test.py`. Others include Go's race detector, Loom for Rust, and jcstress for Java.
+- **You list the actions.** The plan mode tries every pair, but it cannot know about an action you left out.
+- **Not visible:** a race inside one database call, or machines whose clocks disagree. No lead does not mean no bug.
+- **Memory races between two waits** need the language's own tool, such as Go's race detector, Loom for Rust or jcstress for Java. For Python, `gap_test.py` is included.
+- **It refuses what it cannot judge:** a program that fails alone, an outcome that changes by itself, or a server on another machine.
 - **A lead is not a verdict.** Someone still has to say who is hurt.
 - **How well does it find bugs by itself?** We do not know yet. In a blind test, an earlier version, without these testers, found no more known bugs than the same AI without the skill (2 of 6 each). The testers have not had a blind test.
 - Trying every timing is an established idea in testing research. This project makes it easy to use on ordinary programs.
@@ -115,7 +142,7 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 
 ```
 SKILL.md                 the catalog: which file to open for which task
-scripts/                 wire tester, gap tester, eight small labs, self-checks
+scripts/                 wire tester, gap tester, replay page, eight small labs, self-checks
 references/              seven facts, twelve principles, one guide per task
 examples/  tests/        bugs you can run, and tests for the tools
 assets/workspace/        a blank seven-stage design workspace

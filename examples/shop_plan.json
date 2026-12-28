@@ -1,0 +1,11 @@
+{
+  "to": "127.0.0.1:6379",
+  "setup": "redis-cli -p $PORT set stock 10",
+  "observe": "redis-cli -p $PORT get stock",
+  "mode": "pause",
+  "actions": {
+    "sell": "node examples/languages/sell.js",
+    "restock": "redis-cli -p $PORT incrby stock 5",
+    "look": "redis-cli -p $PORT get stock > /dev/null"
+  }
+}

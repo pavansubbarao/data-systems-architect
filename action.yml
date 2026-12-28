@@ -6,10 +6,11 @@ inputs:
   a: {description: "The action to test", required: true}
   b: {description: "The action that runs in the gaps. Default: the same as a", default: ""}
   observe: {description: "Command that prints the outcome in a stable form", required: true}
-  mode: {description: "pause, kill, lost, or several with commas", default: "pause"}
+  mode: {description: "pause, cross, kill, lost, or several with commas", default: "pause"}
+  service: {description: "Command that starts a server to test. It must listen on $APP_PORT", default: ""}
 runs:
   using: composite
   steps:
     - shell: bash
-      env: {TO: "${{ inputs.to }}", SETUP: "${{ inputs.setup }}", A: "${{ inputs.a }}", B: "${{ inputs.b }}", OBSERVE: "${{ inputs.observe }}", MODE: "${{ inputs.mode }}", TOOL: "${{ github.action_path }}/scripts/wire_test.py"}
-      run: python3 "$TOOL" --to "$TO" --setup "$SETUP" --a "$A" --b "${B:-$A}" --observe "$OBSERVE" --mode "$MODE"
+      env: {TO: "${{ inputs.to }}", SETUP: "${{ inputs.setup }}", A: "${{ inputs.a }}", B: "${{ inputs.b }}", OBSERVE: "${{ inputs.observe }}", MODE: "${{ inputs.mode }}", SERVICE: "${{ inputs.service }}", TOOL: "${{ github.action_path }}/scripts/wire_test.py"}
+      run: python3 "$TOOL" --to "$TO" --setup "$SETUP" --a "$A" --b "${B:-$A}" --observe "$OBSERVE" --mode "$MODE" ${SERVICE:+--service "$SERVICE"}

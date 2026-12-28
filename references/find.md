@@ -45,7 +45,9 @@ Drop it if any answer is yes. Write down which one killed it.
 4. **Is it already reported or claimed?** Search issues and open pull requests by function name and by symptom. Search results can be weeks old, so check the code and the pull request itself.
 5. **Would nobody notice?** Name who is hurt and how. If you cannot, stop.
 
-## 5. Prove it
+## 5. Prove it and show it
+A finding is a replay anyone can watch, not a paragraph. Give the person the replay page, the failing test, and the same replay after the fix, now quiet.
+
 - Use the real database and the real functions. Hold one side still in the gap, let the other finish, then release it.
 - Prefer a real lock wait to a patched function: it shows that the fix really makes one side wait.
 - The test must fail on main **because of the bug**, and pass with the fix.
