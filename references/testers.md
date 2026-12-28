@@ -5,6 +5,7 @@ All do one thing: stop a real program at every gap, disturb it there, and compar
 | The shared thing lives in | Use | A gap is |
 |---|---|---|
 | a database, queue or API | `scripts/wire_test.py`, any language | each trip over the network |
+| two servers at once, such as a database and its cache | `wire_test.py --also HOST:PORT`, with `$PORT2` | each trip to either |
 | one database call | `wire_test.py --mode inside`, Postgres and MySQL | each table the statement has touched |
 | the memory of a JavaScript, TypeScript, Java, Go, Ruby, C, C++ or Rust program | `scripts/mem_test.py` | each `await`, line or memory access |
 | the memory of a Python program | `scripts/gap_test.py` | each line, bytecode or `await` |

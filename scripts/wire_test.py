@@ -20,6 +20,9 @@ Every command gets the port to connect to in $PORT (host 127.0.0.1). For each tr
           within stored functions. Needs --db postgres://user:pw@127.0.0.1:5432/name or mysql://
 
 --b CMD          the other worker (default: the same as A). --c CMD adds a third, run after B.
+--also HOST:PORT a second server, for example the cache beside the database. Commands reach it through
+                 $PORT2 ($PORT3 for a third, and so on). The gaps are then the trips to all of
+                 them, in order. This is where a cache and its database drift apart.
 --service CMD    test a running server, in any language. It gets $PORT for its database and must
                  listen on $APP_PORT. A, B and observe then call it, for example with curl. The
                  gaps are the server's own trips, so this also shows races in the server's memory.
@@ -62,13 +65,13 @@ class Wire:
     def __init__(self, target, at, armed=True, tell=None, met=None):
         self.target, self.at, self.armed, self.trips = target, at, armed, 0
         self.lock, self.socks, self.tell, self.met = threading.Lock(), [], tell or (lambda kind, data: None), met
-        self.srv = socket.create_server(("127.0.0.1", 0)); self.port = self.srv.getsockname()[1]
-        threading.Thread(target=self._accept, daemon=True).start()
-    def _accept(self):
+        T = target if isinstance(target, list) else [target]; self.srvs = [socket.create_server(("127.0.0.1", 0)) for _ in T]; self.port = Port(self.srvs[0].getsockname()[1]); self.port.more = [x.getsockname()[1] for x in self.srvs[1:]]
+        for srv, t in zip(self.srvs, T): threading.Thread(target=self._accept, args=(srv, t), daemon=True).start()
+    def _accept(self, srv, target):
         while True:
-            try: c, _ = self.srv.accept()
+            try: c, _ = srv.accept()
             except OSError: return
-            try: s = socket.create_connection(self.target)
+            try: s = socket.create_connection(target)
             except OSError: c.close(); continue
             for x in (c, s): x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.socks += [c, s]; st = {"asking": False, "trip": -1, "hello": b"" if self.met else None}
@@ -109,7 +112,7 @@ class Wire:
         try: x.shutdown(socket.SHUT_WR)
         except OSError: pass
     def close(self):
-        for x in [self.srv, *self.socks]:
+        for x in [*self.srvs, *self.socks]:
             try: x.close()
             except OSError: pass
 
@@ -126,6 +129,11 @@ def session(b):
 def kill(p):
     try: os.killpg(p.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError): pass
+
+class Port(int):
+    """The port of the first server, which also knows the ports of the others."""
+    more = ()
+def ports(p): return {"PORT": str(int(p)), **{f"PORT{i}": str(x) for i, x in enumerate(getattr(p, "more", ()), 2)}}
 
 class Worker:
     """One command. .wait(t) is True once it has ended."""
@@ -144,18 +152,20 @@ class Worker:
 
 class Runner:
     def __init__(self, o):
-        self.o, (h, _, p) = o, o.to.rpartition(":"); h = (h or "127.0.0.1").strip("[]")
-        if not (p.isdigit() and all(a[4][0] in ("::1",) or a[4][0].startswith("127.") for a in self._where(h, p))):
-            raise Refused(f"{o.to} is not a server on this machine. setup wipes data before every try, so use a local, throwaway one.")
-        self.target = (h, int(p))
-        try: socket.create_connection(self.target, 5).close()
-        except OSError as e: raise Refused(f"Nothing is listening on {o.to}: {e}. Start the server first.")
+        self.o = o; self.target = [self.server(x) for x in [o.to, *(getattr(o, "also", None) or [])]]
         self.relay = Wire(self.target, lambda k, s: True); self.app = None
+    def server(self, to):
+        h, _, p = to.rpartition(":"); h = (h or "127.0.0.1").strip("[]")
+        if not (p.isdigit() and all(a[4][0] in ("::1",) or a[4][0].startswith("127.") for a in self._where(h, p))):
+            raise Refused(f"{to} is not a server on this machine. setup wipes data before every try, so use a local, throwaway one.")
+        try: socket.create_connection((h, int(p)), 5).close()
+        except OSError as e: raise Refused(f"Nothing is listening on {to}: {e}. Start the server first.")
+        return h, int(p)
     def _where(self, h, p):
         try: return socket.getaddrinfo(h, int(p), type=socket.SOCK_STREAM)
         except OSError as e: raise Refused(f"Cannot find {h}: {e}")
     def start(self, cmd, port=None):
-        env = {"PORT": str(port or self.relay.port)}
+        env = ports(port or self.relay.port)
         if self.app: env["APP_PORT"] = str(self.app[1])
         return Worker(cmd, env, self.o.limit)
     def run(self, cmd, must=False):
@@ -166,7 +176,7 @@ class Runner:
     def serve(self, port):
         if not self.o.service: return
         with socket.create_server(("127.0.0.1", 0)) as s: app = s.getsockname()[1]
-        self.app = None; w = Worker(self.o.service, {"PORT": str(port), "APP_PORT": str(app)}, 3600); self.app = (w, app); end = time.time() + 30
+        self.app = None; w = Worker(self.o.service, {**ports(port), "APP_PORT": str(app)}, 3600); self.app = (w, app); end = time.time() + 30
         while time.time() < end and not w.wait(0):
             try: socket.create_connection(("127.0.0.1", app), .2).close(); return
             except OSError: time.sleep(.05)
@@ -327,7 +337,7 @@ def write_test(o, jobs, res):
     for r in res:
         if not r["leads"]: continue
         full = {**{n: getattr(o, n) for n in ("to", "setup", "observe", "c", "service", "recover", "good", "hide", "db")}, **cmds[r["pair"]]}
-        args = " ".join(f"--{n} {shlex.quote(v)}" for n, v in full.items() if v) + f" --block {o.block:g} --limit {o.limit:g}" + (" --ignore-output" if o.ignore_output else "") + (" --tls" if o.tls else "")
+        args = " ".join(f"--{n} {shlex.quote(v)}" for n, v in full.items() if v) + "".join(f" --also {shlex.quote(x)}" for x in o.also or []) + f" --block {o.block:g} --limit {o.limit:g}" + (" --ignore-output" if o.ignore_output else "") + (" --tls" if o.tls else "")
         L.append(f'python3 "${{WIRE_TEST:-wire_test.py}}" --mode {r["mode"]} {args} || failed=1')
     with open(o.write_test, "w") as f: f.write("\n".join(L + ["exit $failed", ""]))
     os.chmod(o.write_test, 0o755)
@@ -335,6 +345,7 @@ def write_test(o, jobs, res):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a = p.add_argument
     for n in ("plan", "to", "setup", "a", "b", "c", "observe", "service", "recover", "only", "good", "hide", "db", "show", "write-test"): a("--" + n)
+    a("--also", action="append")
     a("--mode", default="pause,kill,lost"); a("--json", action="store_true"); a("--ignore-output", action="store_true"); a("--tls", action="store_true")
     a("--block", type=float, default=2); a("--limit", type=float, default=60); a("--max", type=int, default=200)
     o = p.parse_args(); jobs = []; Wire.tls = o.tls

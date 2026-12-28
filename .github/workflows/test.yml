@@ -22,6 +22,8 @@ jobs:
           try unsafe pause
           try unsafe inside && exit 1 || [ $? = 1 ]
           try safe inside
+      - name: A database and its cache
+        run: examples/cache/try.sh
       - name: The reusable check passes on safe code
         uses: ./
         with:

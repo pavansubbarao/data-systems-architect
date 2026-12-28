@@ -4,9 +4,15 @@
     pip install -r scripts/requirements.txt
     python survey.py map PROJECT          builds PROJECT/.data-brain/, a small library of generated pages
     python survey.py next PROJECT         the most promising untested gaps, with the lines to read
+    python survey.py bet PROJECT G12 70   before you test: how sure are you, in percent, that it is a bug
+    python survey.py like PROJECT G12     after you proved one: where else is the same shape
     python survey.py mark PROJECT G12 clean "wire_test, 14 gaps tried"      also: bug, dead, blocked
     python survey.py status PROJECT       what is tested, what is not, what could not be read
-    python survey.py show PROJECT orders  one stored thing, one module or one function
+    python survey.py show PROJECT orders  one stored thing, one module, or one function with its whole journey
+    python survey.py read PROJECT         the next code that nobody has read yet, most important first
+    python survey.py note PROJECT R7 "holds the row lock until commit, so two callers queue"
+    python survey.py shard PROJECT --key customer_id     which statements would have to ask every shard
+    python survey.py check PROJECT        is the workspace complete, and does every claim still point at real code
 
 It parses Java, Kotlin, Scala, C#, Go, Python, JavaScript, TypeScript, Ruby, PHP, Rust, C and C++
 with tree-sitter, plus MyBatis XML and .sql files. For each function it notes what it reads and
@@ -17,11 +23,11 @@ changed files are read, and your marks are kept.
 
 It finds candidates, it proves nothing. Every page says what it could not see.
 """
-import argparse, collections, hashlib, json, os, re, subprocess, sys, time
+import argparse, collections, hashlib, json, os, re, signal, subprocess, sys, time
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discover import REDIS, SQL, bare, finger, shape
-VERSION = 19
+VERSION = 27
 EXT = {".java": "java", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".tsx": "tsx", ".go": "go", ".rb": "ruby", ".php": "php", ".cs": "c_sharp", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".cxx": "cpp"}
 BLIND = {".ex", ".exs", ".erl", ".clj", ".swift", ".dart", ".pl", ".lua", ".fs", ".vb", ".groovy", ".hs", ".ml", ".vue", ".svelte", ".cbl", ".pls", ".pkb"}
 BUILD = re.compile(r"(^|/)(pom\.xml|package\.json|go\.mod|Cargo\.toml|build\.gradle(\.kts)?|pyproject\.toml|setup\.py|composer\.json|mix\.exs|[^/]+\.(csproj|gemspec))$")
@@ -88,7 +94,8 @@ def sql_facts(q):
             t = bare(m[1])
             if v == "truncate" and not re.search(r"TRUNCATE|truncate\s+table", m[0]): continue
             if t not in NOTNAME and len(t) > 1 and v != "call": w.append((v, t, finger(q), sorted(set(flags))))
-    r = [bare(m[1]) for m in READS.finditer(c)] if re.search(r"\bselect\b|\bdelete\b|\bfrom\b", c, re.I) else []
+    cols = re.search(r"\bselect\b(.*?)\bfrom\b", c, re.I | re.S)                         # "select the table you want from the list" is not SQL
+    r = [bare(m[1]) for m in READS.finditer(c)] if cols and not re.search(r"\b(the|you|your|please|want|a|an|this|to|one|it)\b(?!\s*[.,(=])", re.sub(r"\bas\s+\w+", "", cols[1]), re.I) else []
     return w, [(t, "lock" in flags) for t in r if t not in NOTNAME and len(t) > 1]
 
 def full_type(t):
@@ -97,7 +104,7 @@ def full_type(t):
 def sql_functions(text, out):
     """Functions and procedures that live in the database: their bodies are code too."""
     for m in re.finditer(r"\bcreate\s+(?:or\s+replace\s+)?(function|procedure)\s+([\w.\"`]+)\s*\((.*?)(\$\w*\$)(.*?)\4", text, re.I | re.S):
-        body, line = m[5], text.count("\n", 0, m.start()) + 1; f = dict(name=bare(m[2]), cls="", line=line, end=text.count("\n", 0, m.end()) + 1, calls=[], w=[], r=[], flags=[], entry=None, ids=[], sets=[], empty=False, types={}, sqlcalls=[], sqlfn=True)
+        body, line = m[5], text.count("\n", 0, m.start()) + 1; f = dict(name=bare(m[2]), cls="", line=line, end=text.count("\n", 0, m.end()) + 1, calls=[], w=[], r=[], flags=[], entry=None, ids=[], sets=[], stm=[], cache=[], empty=False, types={}, sqlcalls=[], sqlfn=True)
         def named(k):                                                              # format('... %I ...', 't_' || p_queue) -> t_*
             args = [a.strip() for a in re.split(r",(?![^(]*\))", k[3])]; it = iter(a for a in args if a)
             return " ; " + re.sub(r"%(\d\$)?[Is]", lambda z: (lambda a: (re.match(r"'(\w+)'", a)[1] if re.match(r"'(\w+)'", a) else re.sub(r"\W.*", "", a) or "x"))(next(it, "x")), k[2].replace("''", "'")) + " ; "
@@ -122,14 +129,18 @@ def read_file(job):
     if not P: out["bad"] = "no parser"; return rel, out
     if len(data) > 1_500_000 or (data and max(map(len, data.split(b"\n"))) > 20000): out["bad"] = "too large"; return rel, out
     tree = P.parse(data); T = lambda n: data[n.start_byte:n.end_byte].decode("utf-8", "replace"); lines = data.split(b"\n")
+    out["imp"] = sorted({w for l in re.findall(r"^\s*(?:import|from|using|use|require\w*|const .*?require|\}\s*from|export .* from)\b[^\n]*(?:\n[^\n;]*){0,12}?(?:;|$)|^import\s*\([^)]*\)|^import\s*\{[^}]*\}[^\n]*", text, re.M) for w in re.findall(r"\w+", l)} & set(re.findall(r"\w+", text))) if text else []
+    out["late"] = bool(re.search(r"^(?!\s*(//|\*|#)).*(\btransactionAware\(\)|setTransactionAware\(\s*true|TransactionAwareCache\w*)", text, re.M))      # the framework clears the cache after the commit
     out["redis"] = bool(re.search(r"redis|valkey", text, re.I)); out["bad"] = "syntax" if tree.root_node.type == "ERROR" else False
-    top = dict(name="(top level)", cls="", line=1, end=len(lines), head="", calls=[], w=[], r=[], flags=[], entry=None, params="", ids=[], sets=[])
+    top = dict(name="(top level)", cls="", line=1, end=len(lines), head="", calls=[], w=[], r=[], flags=[], entry=None, params="", ids=[], sets=[], stm=[], cache=[])
     def new(n, name, cls, pre):
         body = n.child_by_field_name("body"); cut = body.start_byte if body else n.end_byte; head = data[max(pre, n.start_byte - 1500 if pre < 0 else pre):cut].decode("utf-8", "replace")
-        f = dict(name=name, cls=cls, line=n.start_point[0] + 1, end=n.end_point[0] + 1, calls=[], w=[], r=[], flags=[], entry=None, ids=[], sets=[], empty=body is None, types={})
+        f = dict(name=name, cls=cls, line=n.start_point[0] + 1, end=n.end_point[0] + 1, calls=[], w=[], r=[], flags=[], entry=None, ids=[], sets=[], stm=[], cache=[], empty=body is None, types={})
         for k, p in ENTRY:
             m = p.search(head)
             if m: f["entry"] = [k, re.sub(r"\s+", " ", head[m.start():m.start() + 90]).split("\n")[0].split(") ")[0][:80]]; break
+        for m in re.finditer(r"@(Cacheable|CacheEvict|CachePut)\s*\(([^\n]*)", head):
+            nm = re.search(r"(?:value|cacheNames)\s*=\s*\{?\s*([\"']?[\w.:#-]+[\"']?)|^\s*([\"'][^\"']+[\"'])", m[2]); f["cache"].append(["fill" if m[1] == "Cacheable" else "clear", (nm[1] or nm[2]).strip("\"'") if nm else "(default)"])
         if TX.search(head): f["flags"].append("tx")
         if MUTEX.search(head): f["flags"].append("mutex")
         if LOCK.search(head): f["flags"].append("lock")
@@ -145,10 +156,11 @@ def read_file(job):
         return " ".join(s)
     is_str = lambda x: x.is_named and ("string" in x.type or x.type in ("text_block", "heredoc_body", "encapsed_string")) and "content" not in x.type and "fragment" not in x.type and x.type not in ("string_type",)
     clean = lambda s: re.sub(r"\\n|\\t", " ", re.sub(r"^[a-zA-Z@$]{0,3}(\"\"\"|'''|r?#*\"|\"|'|`)|(\"\"\"|'''|\"#*|'|`)$", "", s))
-    def use(f, s):
+    def use(f, s, line=0):
         if len(s) < 9: return
         w, r = sql_facts(s); f["sqlcalls"] = f.get("sqlcalls", []) + [n.lower() for n in re.findall(r"\b(?:\w+\.|\}\.)?([a-z]\w{2,})\s*\(", s)][:12]
         f["w"] += [[*x, "sql"] for x in w]; f["r"] += [[*x, "sql"] for x in r]
+        if w or r: f["stm"].append([line, finger(re.sub(r"--[^\n]*|/\*.*?\*/", " ", s, flags=re.S)), [x[:2] for x in w], sorted({x[0] for x in r})])
         if not w and not r and re.match(r"\s*(insert\s+into|update|delete\s+from|merge\s+into)\s+(\?|\$\{|\{|%s|\"?\s*$)", s, re.I): out["blind"].append([f["cls"], f["name"], f.get("_l", f["line"]), "the table name is built at run time"])
         if LOCK.search(s): f["flags"].append("lock")
     def call(n, f):
@@ -213,19 +225,19 @@ def read_file(job):
             l = n.child_by_field_name("left"); m = re.match(r"^(\w+)(?:\.|->)(\w+)$", T(l)) if l and l.end_byte - l.start_byte < 80 else None
             v = re.match(r"^(\w+)$", T(l)) if l and l.end_byte - l.start_byte < 60 else None; g = n.child_by_field_name("right")
             if v and g and f is not top and (k := re.match(r"(?:await\s+)?(?:new\s+)?([A-Z]\w+)\b", data[g.start_byte:g.start_byte + 120].decode("utf-8", "replace"))): f["types"].setdefault(v[1], k[1])          # row = Order.find(id)
-            if m and m[1] not in ("self", "this", "module", "exports", "window", "e", "event", "cls"): f["sets"].append([m[1], m[2], n.start_point[0] + 1])
+            if m and m[1] not in ("self", "this", "module", "exports", "window", "e", "event", "cls"): f["sets"].append([m[1], m[2], n.start_point[0] + 1, T(g)[:60] if g else ""])
         elif t in ("field_declaration", "property_declaration", "public_field_definition", "field_definition", "required_parameter", "property_parameter") and out["classes"] and not (inside and f is not top and t == "field_declaration"):
             m = re.search(r"(?:^|\s)((?:[a-z]\w*\.)*[A-Z]\w*(?:<[^;=]*>)?)\s+(\w+)\s*(?:[;=,)]|$)|(\w+)\s*[?!]?\s*:\s*((?:\w+\.)*[A-Z]\w*)", T(n)[:400])
             if m: out["classes"][-1]["types"][m[2] or m[3]] = full_type(m[1] or m[4])
         if t in JOIN and any(is_str(c) or c.type in JOIN for c in n.named_children):
             s = joined(n)
-            if re.search(r"\b(select|insert|update|delete|merge)\b", s, re.I): (keep(n, s, f, inside, out, T), use(f, s)); 
+            if re.search(r"\b(select|insert|update|delete|merge)\b", s, re.I): (keep(n, s, f, inside, out, T), use(f, s, n.start_point[0] + 1)); 
             for c in n.named_children:
                 if not is_str(c) and c.type not in JOIN: stack.append((c, f, cls, inside))
             continue
         if is_str(n):
             s = clean(T(n))
-            if len(s) > 12 and re.search(r"\b(select|insert|update|delete|merge|truncate)\b", s, re.I): keep(n, s, f, inside, out, T); use(f, s)
+            if len(s) > 12 and re.search(r"\b(select|insert|update|delete|merge|truncate)\b", s, re.I): keep(n, s, f, inside, out, T); use(f, s, n.start_point[0] + 1)
             for c in n.named_children:
                 if c.type in ("template_substitution", "interpolation", "interpolated_expression"): stack.append((c, f, cls, inside))
             continue
@@ -261,7 +273,7 @@ def mybatis(text, out):
     parts = {m[1]: m[2] for m in re.finditer(r"<sql\s+id=\"(\w+)\"[^>]*>(.*?)</sql>", text, re.S)}
     for m in re.finditer(r"<(insert|update|delete|select)\s+[^>]*?\bid=\"(\w+)\"[^>]*>(.*?)</\1>", text, re.S):
         body = re.sub(r"<include\s+refid=\"([\w.]+)\"[^>]*/>", lambda x: parts.get(x[1].split(".")[-1], " "), m[3]); q = re.sub(r"<!\[CDATA\[|\]\]>", "", body); q = re.sub(r"<set>", " set ", re.sub(r"<where>", " where ", q)); q = re.sub(r"<[^<>]+>", " ", q).replace("&lt;", "<").replace("&gt;", ">")
-        w, r = sql_facts(q); out["fns"].append(dict(name=m[2], cls=cls, line=text.count("\n", 0, m.start()) + 1, end=text.count("\n", 0, m.end()) + 1, calls=[], w=[[*x, "sql"] for x in w], r=[[*x, "sql"] for x in r], flags=["lock"] if LOCK.search(q) else [], entry=None, ids=[], sets=[], empty=False, types={}))
+        w, r = sql_facts(q); ln = text.count("\n", 0, m.start()) + 1; out["fns"].append(dict(name=m[2], cls=cls, line=text.count("\n", 0, m.start()) + 1, end=text.count("\n", 0, m.end()) + 1, calls=[], w=[[*x, "sql"] for x in w], r=[[*x, "sql"] for x in r], flags=["lock"] if LOCK.search(q) else [], entry=None, ids=[], sets=[], stm=[[ln, finger(q), [x[:2] for x in w], sorted({x[0] for x in r})]] if w or r else [], cache=[], empty=False, types={}))
     return out
 
 # ---- the whole project
@@ -291,7 +303,7 @@ class Project:
             if len(jobs) < 40: start(); done = map(read_file, jobs)
             else: pool = Pool(os.cpu_count(), start); done = pool.imap_unordered(read_file, jobs, chunksize=16)
             for rel, f in done: self.F[rel] = f
-        json.dump(dict(version=VERSION, files=self.F), open(cp, "w")); self.read = len(jobs); self.modules(names); self.link(); self.seconds = time.time() - t0; return self
+        json.dump(dict(version=VERSION, files={k: {a: b for a, b in v.items() if a != "impset"} for k, v in self.F.items()}), open(cp, "w")); self.read = len(jobs); self.modules(names); self.link(); self.seconds = time.time() - t0; return self
     def modules(self, names):
         homes = {os.path.dirname(n) for n in names if BUILD.search("/" + n) and not SKIP.search("/" + n)}; self.mod = {}
         inner = homes - {""}; code = [n for n in self.F]
@@ -319,22 +331,27 @@ class Project:
                 for u in c["ups"]: impl[u].add(c["name"])
             for k, v in f["consts"].items(): consts[k].append((path, v))
             for k, what, name in f["refs"]: self.routes[name].append([k, what, self.mod[path]])
-        table = lambda e: self.models.get(e.lower()) or snake(e); self.repo = {}
+        table = lambda e: self.models.get(e.lower()) or snake(e); self.repo = {}; self.fam = collections.defaultdict(dict)
+        for path, f in self.F.items():
+            for c in f["classes"]:
+                if c["model"]:
+                    for g in ({"java", "javascript", "python", "go", "ruby", "php", "c_sharp"} if path.endswith(".prisma") else {family(path)}): self.fam[g][c["name"].lower()] = self.models[c["name"].lower()]
         for n, cs in cls.items():
             for c in cs:
                 if c["entity"] and c["entity"] not in ("T", "E", "M", "ID"): self.repo[n] = table(c["entity"])
         self.blind = [[p, *b] for p, f in self.F.items() for b in f["blind"]]
         for path, f in self.F.items():
-            C = {c["name"]: c for c in f["classes"]}
+            C = {c["name"]: c for c in f["classes"]}; f["impset"] = set(f.get("imp", ()))
             for x in f["fns"]:
                 if x.get("sqlfn") and newest.get(x["name"]) != path or MIG.search(path) and not x.get("sqlfn"): continue
-                x = dict(x, redis=f.get("redis"), path=path, mod=self.mod[path], id=len(self.fn), w=[list(w) for w in x["w"]], r=[list(r) for r in x["r"]], flags=set(x["flags"]), fx=[], down=set(), up=set(), locks=[]); c = C.get(x["cls"])
+                x = dict(x, models=self.fam[family(path)], imp=f["impset"], redis=f.get("redis"), path=path, mod=self.mod[path], id=len(self.fn), w=[list(w) for w in x["w"]], r=[list(r) for r in x["r"]], flags=set(x["flags"]), fx=[], down=set(), direct=set(), up=set(), ev=[], moves=[], stm=[list(z) for z in x.get("stm", [])]); c = C.get(x["cls"])
                 if c and c["tx"]: x["flags"].add("tx")
                 if x["entry"] and c and c["base"] and x["entry"][0] == "request": x["entry"] = [x["entry"][0], f"{c['base']} {x['entry'][1]}"]
-                x["T"] = {**(c["types"] if c else {}), **x["types"]}
+                x["T"] = {**(c["types"] if c else {}), **x["types"]}; up = next((u for u in (c["ups"] if c else ()) if REPO.search(u) and u[:4] != "Base"), None)
+                if up: x["T"].update(mybatisMapper=up, baseMapper=up)                # the general parent class calls it by a general name
                 for i in set(x["ids"]) | {w for c in x["calls"] for w in re.findall(r"[A-Za-z_]\w+", c[2]) if w in f["consts"]}:
                     v = f["consts"].get(i) or (consts[i][0][1] if len(consts.get(i, [])) == 1 else None)
-                    if v and x["name"] != "(top level)": w, r = sql_facts(v); x["w"] += [[*y, "sql"] for y in w]; x["r"] += [[*y, "sql"] for y in r]
+                    if v and x["name"] != "(top level)": w, r = sql_facts(v); x["w"] += [[*y, "sql"] for y in w]; x["r"] += [[*y, "sql"] for y in r]; (w or r) and x["stm"].append([next((c[3] for c in x["calls"] if i in c[2]), x["line"]), finger(re.sub(r"--[^\n]*|/\*.*?\*/", " ", v, flags=re.S)), [y[:2] for y in w], sorted({y[0] for y in r})])
                 self.fn.append(x); self.by[x["name"]].append(x)
         self.children = impl; self.loose = collections.Counter()
         dbf = {n: [m for m in ms if m.get("sqlfn")] for n, ms in self.by.items() if any(m.get("sqlfn") for m in ms)}
@@ -344,36 +361,45 @@ class Project:
         self.actors(); self.ledger()
     def effects(self, x):
         T = x["T"]; low = lambda s: s.lower()
+        for l, q, w, rd in x["stm"]: x["ev"].append([l, "write" if w else "read", q])
         for recv, name, args, line in x["calls"]:
-            last = re.split(r"\?\.|\.|->|::", recv)[-1]; var = re.sub(r"\(.*|\W", "", last); typ = T.get(var) or (T.get(var.lstrip("_")) if var else None) or (var if var[:1].isupper() else (var[:1].upper() + var[1:] if var else "")); n = low(re.sub("Async$", "", name)); full = f"{recv}.{name}"; done = False; typ, _, ent = typ.partition("<")
+            last = re.split(r"\?\.|\.|->|::", recv)[-1]; var = re.sub(r"\(.*|\W", "", last); typ = T.get(var) or (T.get(var.lstrip("_")) if var else None) or (var if var[:1].isupper() else (var[:1].upper() + var[1:] if var else "")); n = low(re.sub("Async$", "", name)); full = f"{recv}.{name}"; done = False; typ, _, ent = typ.partition("<"); had = (len(x["w"]), len(x["r"]), len(x["fx"]))
             # Redis and queues
             if (re.search(r"redis|\brdb\b|jedis|opsfor|stringredistemplate|rediscache", full, re.I) or x["redis"] and re.search(r"(conn(ection)?|pipe(line)?|client|multi|tx|transaction|cache|^r|^p)$", re.sub(r"\(.*", "", last), re.I) and (n not in ("set", "delete", "copy", "append", "publish", "move", "persist", "rename", "restore", "expire", "del") or "pipe" in last.lower() or args[:1] in "\"'`f")) and (n in REDIS or n in ("setifabsent", "increment", "decrement", "leftpush", "rightpop", "convertandsend", "put", "delete", "setobject", "deleteobject")):
                 lit = re.match(r"[^\"'`]{0,30}([\"'`])(.*?)\1", args); key = shape(lit[2]) if lit else redis_key(args.split(",")[0], x)
                 x["w"].append(["redis " + n, "redis:" + key, "", ["once"] if n in ("setnx", "setifabsent") or re.search(r"['\"]nx['\"]|nx\s*[:=]\s*true", args, re.I) else ["relative"] if n.startswith(("incr", "decr", "hincr")) else [], "redis"]); done = True
-            elif n in SURESEND or n in SEND and SENDER.search(f"{last} {typ}"): x["fx"].append(["message", full[-60:], line]); done = True
+            elif n in SURESEND or n in SEND and SENDER.search(f"{last} {typ}") and (n != "add" or x["path"].endswith((".ts", ".js", ".mjs", ".tsx", ".php")) and re.search(r"queue$", last, re.I)): x["fx"].append(["message", full[-60:], line]); done = True
             elif OUTSIDE.search(full) and not re.search(r"router|app\.|server|request\.|req\.", recv, re.I): x["fx"].append(["outside call", full[-60:], line]); done = True
             if not done and (W_VERB.match(re.sub("Async$", "", name)) or R_VERB.match(name)): done = self.orm(x, recv, last, var, typ, name, args, line, ent)
             # who is called
-            if name in self.by: self.resolve(x, recv, typ, name, done)
-        for obj, attr, line in x["sets"]:                                           # row = load(); row.state = "done"
-            t = self.models.get(obj.lower().replace("_", "")) or self.models.get((T_of(x, obj) or "").lower()) or self.models.get({"ti": "taskinstance", "dr": "dagrun"}.get(obj, ""))
+            for k, a, b in (("write", x["w"], had[0]), ("read", x["r"], had[1]), ("send", x["fx"], had[2])):
+                for z in a[b:]: x["ev"].append([line, k if z[0] != "outside call" else "outside", f"{z[0]} {z[1]}" if k == "write" else z[0] if k == "read" else z[1]])
+            if re.match(r"(try_?)?lock$|^(try)?acquire$|setifabsent", name, re.I): x["ev"].append([line, "lock", full[-60:]])
+            m = re.match(r"^set(\w*(?:Status|State|Phase|Stage))$", name); t = m and x["models"].get((typ or "").lower())
+            if t: x["moves"].append([t, snake(m[1]), args.strip(" ()")[:60], "", line])
+            if name in self.by:
+                to = self.resolve(x, recv, typ, name, done)
+                if to: x["ev"].append([line, "call", to])
+        for obj, attr, line, val in x["sets"]:                                           # row = load(); row.state = "done"
+            t = x["models"].get(obj.lower().replace("_", "")) or x["models"].get((T_of(x, obj) or "").lower()) or x["models"].get({"ti": "taskinstance", "dr": "dagrun"}.get(obj, ""))
+            if t: x["ev"].append([line, "write", f"{t}.{attr} = {val}"]); x["moves"].append([t, attr, val, "", line])
             if t and not any(w[0] == f"set {attr}" and w[1] == t for w in x["w"]): x["w"].append([f"set {attr}", t, "", [], "orm, loaded object changed"])
     def orm(self, x, recv, last, var, typ, name, args, line, ent=""):
         t = how = None; write = bool(W_VERB.match(re.sub("Async$", "", name))) and not re.match(r"^(updatewrapper|createquery|createnativequery|create\w*wrapper|removeif)$", name, re.I)
         m = re.search(r"(?:\bprisma|\btx|\btrx|\bdb|\bclient|Context|_context|_db)\.(\w+)$", recv)
-        if len(ent) > 1: t, how = self.models.get(ent.lower()) or snake(ent), "orm"
+        if len(ent) > 1: t, how = x["models"].get(ent.lower()) or snake(ent), "orm"
         elif typ in self.repo: t, how = self.repo[typ], "orm"
         elif re.search(r"[\"'`](\w[\w.]*)[\"'`]\)", recv) and re.search(r"\b(knex|db|trx|table|from|collection|DB|supabase|into|getCollection)\b\w*\(", recv): t, how = bare(re.search(r"(?:knex|db|trx|table|from|collection|into|getCollection)\w*\(\s*[\"'`]([\w.]+)", recv, re.I)[1]) if re.search(r"(?:knex|db|trx|table|from|collection|into|getCollection)\w*\(\s*[\"'`]([\w.]+)", recv, re.I) else None, "orm"
-        elif m and m[1].lower() not in ("query", "session", "manager", "connection", "database", "client", "raw", "schema", "tx"): t, how = self.models.get(m[1].lower()) or self.models.get(m[1].lower().rstrip("s")) or snake(m[1]), "orm"
+        elif m and m[1].lower() not in ("query", "session", "manager", "connection", "database", "client", "raw", "schema", "tx"): t, how = x["models"].get(m[1].lower()) or x["models"].get(m[1].lower().rstrip("s")) or snake(m[1]), "orm"
         else:
             root = re.match(r"[\w@]+", recv); r = root[0].lstrip("@") if root else ""; arg = re.match(r"\s*&?(?:\[\])?(?:\w+\.)*(\w+)", args); a = arg[1] if arg else ""
-            if r[:1].isupper() and r.lower() in self.models: t, how = self.models[r.lower()], "orm"
+            if r[:1].isupper() and r.lower() in x["models"]: t, how = x["models"][r.lower()], "orm"
             elif re.search(r"(session|manager|entitymanager|\bem|gorm|\bdb|\btx|repository|repo)$", last, re.I) or re.search(r"\b(db|tx|gorm)\b", recv):
                 g = re.search(r"\.Model\(&?(?:\w+\.)?(\w+)|getRepository\(\s*(\w+)|<(\w+)>", recv + "." + name); e = (g and (g[1] or g[2] or g[3])) or T_of(x, a) or a
-                if e and e.lower() in self.models: t, how = self.models[e.lower()], "orm"
-            elif r.lower() in self.models and (SURE.match(name) or re.match(r"^(save!?|update|delete|destroy|refresh_from_db|touch|increment|decrement)$", name, re.I)): t, how = self.models[r.lower()], "orm, matched by variable name"
-            elif T_of(x, r) and T_of(x, r).lower() in self.models and re.match(r"^(save|update|delete|destroy)$", name): t, how = self.models[T_of(x, r).lower()], "orm"
-        if not t and REPO.search(typ) and typ not in ("EntityManager",):
+                if e and e.lower() in x["models"]: t, how = x["models"][e.lower()], "orm"
+            elif r.lower() in x["models"] and (SURE.match(name) or re.match(r"^(save!?|update|delete|destroy|refresh_from_db|touch|increment|decrement)$", name, re.I)): t, how = x["models"][r.lower()], "orm, matched by variable name"
+            elif T_of(x, r) and T_of(x, r).lower() in x["models"] and re.match(r"^(save|update|delete|destroy)$", name): t, how = x["models"][T_of(x, r).lower()], "orm"
+        if not t and REPO.search(typ) and typ not in ("EntityManager",) and not (typ.endswith("Store") and family(x["path"]) == "javascript"):
             if any(self.method(c, name) for c in [typ, *self.children.get(typ, ())]): return False
             t, how = snake(REPO.sub("", typ)), "orm, table guessed from the class name"
             if not t: t = None
@@ -386,8 +412,8 @@ class Project:
         (x["w"].append([n, t, "", fl, how]) if write else x["r"].append([t, bool(re.search(r"lock|forupdate", n + args, re.I)), how])); return True
     def method(self, c, name): return any(m["cls"] == c for m in self.by.get(name, ()))
     def resolve(self, x, recv, typ, name, isdb):
-        c = [m for m in self.by[name] if m["id"] != x["id"]]
-        if not c: return
+        c = [m for m in self.by[name] if m["id"] != x["id"] and (m.get("sqlfn") or family(m["path"]) == family(x["path"]))]
+        if not c: return []
         own = recv in ("", "this", "self", "super", "cls", "$this", "this.self") or recv.lower().endswith("self")
         if own and x["cls"]: s = [m for m in c if m["cls"] == x["cls"] and m["path"] == x["path"]] or [m for m in c if m["cls"] == x["cls"]]
         elif own: s = [m for m in c if m["path"] == x["path"] and not m["cls"]]
@@ -400,7 +426,10 @@ class Project:
             if len(name) > 5 and len(near) == 1 and (own or not near[0]["cls"] or T_of(x, typ) is None): s = near
             elif len(name) > 7 and len(c) == 1: s = c
             elif len(c) > 1 and len(name) > 5 and any(m["w"] for m in c): self.loose[name] += 1
-        for m in s[:12]: x["down"].add(m["id"])
+        for m in s[:12]:
+            x["down"].add(m["id"])
+            if m["cls"] not in kids and (m["mod"] == x["mod"] or x["imp"] & {m["cls"], m["name"], typ, os.path.basename(m["path"]).split(".")[0], os.path.basename(os.path.dirname(m["path"]))}): x["direct"].add(m["id"])                       # calling an interface is not depending on every plugin behind it
+        return [m["id"] for m in s[:12]]
     def actors(self):
         """Where work starts, and everything each start can reach."""
         for x in self.fn:
@@ -453,7 +482,7 @@ class Project:
             if db and msg and not any("outbox" in a["thing"] for a in db): self.find("two stores, one after the other", s, f"writes {names(db)}, then sends {msg[0][1]}", msg[0], "F3", "P11", "kill", 4)
             if db and ext: z = next((z for z in ext if z[4]), None); self.find("outside call inside a transaction" if z else "outside call and a stored change", s, f"writes {names(db)}, and calls {(z or ext[0])[1]}", z or ext[0], "F3", "P08", "lost", 4 if z else 3)
             if s["entry"] and s["entry"][0] == "message" and any(a["verb"].startswith(("insert", "create", "save", "add")) and not a["flags"] & {"once"} for a in db): a = next(a for a in db if a["verb"].startswith(("insert", "create", "save", "add"))); self.find("a message can arrive twice", s, f"adds to {a['thing']} with no sign of a check for repeats", (0, 0, a["f"]["line"], a["f"]), "F3", "P11", "lost", 4)
-        self.W, self.R = W, R; pairs = {}
+        self.W, self.R = W, R; pairs = {}; self.copies()
         for thing, acts in W.items():
             by = {}
             for a in acts:
@@ -469,6 +498,40 @@ class Project:
                 if a not in weak: best["score"] = min(best["score"], 1); best["why"] = ["every write that I saw is guarded: run it once to be sure"]
                 pairs[key("pair", thing, where(a["f"]) + a["verb"])] = best
         self.gaps = {**pairs, **self.finds_by()}
+    def copies(self):
+        """Which cached copies are made from which stored things, and which writers forget the copy."""
+        F, C, lim = collections.defaultdict(set), collections.defaultdict(set), set()          # copy -> tables, function -> copies it clears or refills
+        good = lambda k: k.startswith("redis:") and re.search(r"[a-z]{2}", k[6:]) and not k.startswith("redis:in ") and k != "redis:*"
+        def below(i, d=4):
+            seen, q = {i}, [(i, 0)]
+            while q:
+                j, e = q.pop()
+                if e < d:
+                    for n in self.fn[j]["down"] - seen: seen.add(n); q.append((n, e + 1))
+            return seen
+        for x in self.fn:
+            fill = {f"cache:{n}" for k, n in x.get("cache", []) if k == "fill"}; touch = {f"cache:{n}" for k, n in x.get("cache", [])}
+            for w in x["w"]:
+                if w[4] == "redis" and good(w[1]):
+                    touch.add(w[1])
+                    if re.search(r"set|put|add|push", w[0]) and "ifabsent" not in w[0] and "nx" not in w[0]: fill.add(w[1])
+            C[x["id"]] = touch
+            if fill:
+                T = {r[0] for i in below(x["id"], 2) for r in self.fn[i]["r"]} - {t for i in below(x["id"], 1) for _, t, *_ in self.fn[i]["w"]}
+                for k in fill: F[k] |= T
+                if any(re.search(r"\b(ex|px|ttl|timeout|expire\w*|duration)\b|setex", c[1] + " " + c[2], re.I) for c in x["calls"]): lim |= fill
+        late = any(f.get("late") for f in self.F.values())
+        self.made_from = {k: v for k, v in F.items() if v}; of = collections.defaultdict(set)
+        for k, T in self.made_from.items():
+            if len(T) <= 3: [of[t].add(k) for t in T]
+        only_new = lambda f, t: all(w[0].startswith(("insert", "create", "add", "persist")) for w in f["w"] if w[1] == t)
+        for s, seen in self.start:
+            self.seen = seen; hit = set().union(*(C[i] for i in seen))
+            for i, (d, via, tx, mu) in seen.items():
+                f = self.fn[i]
+                for v, t, *_ in f["w"]:
+                    for k in sorted(of.get(t, set()) - hit): self.find("a copy nobody refreshes", s, f"changes {t}, but never clears or refills {k}, which is made from it" + (" (a time limit bounds how long it stays old)" if k in lim else "") + (". Only new rows: it matters if the copy is a list, or remembers that something was not there" if only_new(f, t) else ""), ("", k, f["line"], f), "F4", "P12", "pause", (2 if k in lim else 4) - 2 * only_new(f, t))
+                if tx and not late and any(k == "clear" for k, _ in f.get("cache", [])) and any(self.fn[j]["w"] for j in below(i)): self.find("copy cleared before the change is visible", s, f"clears {', '.join(n for k, n in f['cache'] if k == 'clear')} around a transaction: a reader can refill it with the old value before the commit", ("", "", f["line"], f), "F5", "P12", "pause", 3)
     def pair(self, thing, a, b, differ):
         s, why = 0, []; guard = lambda z: bool(z["flags"] & {"lock", "condition", "mutex"}); gone = lambda z: bool(re.match("delete|remove|truncate|destroy", z["verb"]))
         if a["rmw"]: s += 1 if gone(a) else 4; why.append(f"looks at it, then {'removes' if gone(a) else 'changes'} it with no lock or condition")
@@ -507,6 +570,8 @@ def kind(f): return f["entry"][0] if f["entry"] else "caller"
 def label(f): return (f["cls"] + "." if f["cls"] else "") + f["name"]
 def where(f): return f"{f['path']}::{label(f)}"
 def at(f): return f"{f['path']}:{f['line']}"
+def family(p):
+    e = os.path.splitext(p)[1].lower(); l = EXT.get(e, e); return {"kotlin": "java", "scala": "java", ".xml": "java", "typescript": "javascript", "tsx": "javascript", "cpp": "c"}.get(l, l)
 def key(*a): return hashlib.sha1("|".join(a).encode()).hexdigest()[:10]
 def route(a):
     """The calls from where work starts down to the write."""
@@ -515,8 +580,10 @@ def route(a):
     return out[::-1]
 
 # ---- pages
+LEDGER = os.path.join("03_test", "ledger.tsv")
 def notes(P):
-    p = os.path.join(P.out, "ledger.tsv"); d = {}
+    p = os.path.join(P.out, LEDGER); d = {}; old = os.path.join(P.out, "ledger.tsv")
+    if os.path.exists(old) and not os.path.exists(p): os.makedirs(os.path.dirname(p), exist_ok=True); os.replace(old, p)      # marks from an earlier version
     if os.path.exists(p):
         for l in open(p, encoding="utf-8").read().splitlines()[1:]:
             c = l.split("\t")
@@ -533,7 +600,8 @@ def write_ledger(P):
     for k, o in old.items():
         if o["status"] != "untested": rows.append([o["id"], k, o["status"], "-9", "gone from the code", "", o["note"]])
     clean = lambda s: re.sub(r"[\t\n]+", " ", s)
-    with open(os.path.join(P.out, "ledger.tsv"), "w", encoding="utf-8") as f: f.write("id\tkey\tstatus\tscore\tgap\twhy\tnote\n" + "".join("\t".join(map(clean, r)) + "\n" for r in rows))
+    os.makedirs(os.path.join(P.out, "03_test"), exist_ok=True)
+    with open(os.path.join(P.out, LEDGER), "w", encoding="utf-8") as f: f.write("id\tkey\tstatus\tscore\tgap\twhy\tnote\n" + "".join("\t".join(map(clean, r)) + "\n" for r in rows))
 def slug(s): return re.sub(r"[^\w.-]+", "_", s)[:90] or "root"
 def page(P, name, text):
     p = os.path.join(P.out, name); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w", encoding="utf-8").write(text.rstrip() + "\n")
@@ -541,6 +609,8 @@ def cut(L, n, more): return L[:n] + ([f"- ... {len(L) - n} more: `{more}`"] if l
 def pages(P):
     import shutil
     for d in ("modules", "stores"): shutil.rmtree(os.path.join(P.out, d), ignore_errors=True)
+    for d in ("INDEX.md", "COVERAGE.md"): os.path.exists(os.path.join(P.out, d)) and os.remove(os.path.join(P.out, d))
+    for d in ("modules", "stores", "journeys"): shutil.rmtree(os.path.join(P.out, "_map", d), ignore_errors=True)
     sha = subprocess.run(["git", "-C", P.root, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "no git"
     M = collections.defaultdict(lambda: dict(files=0, fns=0, w=set(), r=set(), starts=[], sends=0))
     for n in P.F: M[P.mod[n]]["files"] += 1
@@ -548,21 +618,7 @@ def pages(P):
         m = M[f["mod"]]; m["fns"] += 1; m["w"] |= {w[1] for w in f["w"]}; m["r"] |= {r[0] for r in f["r"]}; m["sends"] += len(f["fx"])
     for s, seen in P.start: M[s["mod"]]["starts"].append((s, sorted({w[1] for i in seen for w in P.fn[i]["w"]})))
     gen = f"generated from {sha}; do not edit, run `survey.py map` again"; G = sorted(P.gaps.values(), key=lambda g: -g["score"]); act = [m for m in M if M[m]["w"] or M[m]["starts"]]
-    page(P, "CLAUDE.md", f"""# Data brain
-A generated map of what this project stores, who changes it, and which collisions are untested. {gen}.
-
-| To | Read |
-|---|---|
-| see the whole project | INDEX.md |
-| know one module | modules/<name>.md |
-| know everyone who touches one table, key or queue | stores/<name>.md |
-| pick the next thing to test | `survey.py next`, or the top of ledger.tsv |
-| know what this map cannot see | COVERAGE.md. Read it before you say "all" |
-
-Walk down and stop at the first page that answers. Open source files only at the lines a page names.
-Record every result with `survey.py mark`. "Untested" is never "safe".
-""")
-    page(P, "INDEX.md", f"# The project on one page\n{gen}\n\n{len(P.F)} files, {len(M)} modules, {len(P.fn)} functions, {len(P.W)} stored things written, {len(P.start)} places where such work starts, {len(P.gaps)} gaps in the ledger.\n\n## Modules that change stored data\n| Module | Files | Starts | Writes | Reads |\n|---|---|---|---|---|\n" + "\n".join(f"| [{m}](modules/{slug(m)}.md) | {M[m]['files']} | {len(M[m]['starts'])} | {len(M[m]['w'])} | {len(M[m]['r'])} |" for m in sorted(act, key=lambda m: -len(M[m]["w"]))[:400]) +
+    page(P, "_map/INDEX.md", f"# The project on one page\n{gen}\n\n{len(P.F)} files, {len(M)} modules, {len(P.fn)} functions, {len(P.W)} stored things written, {len(P.start)} places where such work starts, {len(P.gaps)} gaps in the ledger.\n\n## Modules that change stored data\n| Module | Files | Starts | Writes | Reads |\n|---|---|---|---|---|\n" + "\n".join(f"| [{m}](modules/{slug(m)}.md) | {M[m]['files']} | {len(M[m]['starts'])} | {len(M[m]['w'])} | {len(M[m]['r'])} |" for m in sorted(act, key=lambda m: -len(M[m]["w"]))[:400]) +
          f"\n\n{len(M) - len(act)} other modules change nothing that this tool can see.\n\n## Things written by more than one module\n" + ("\n".join(f"- [{t}](stores/{slug(t)}.md): {', '.join(sorted({a['f']['mod'] for a in A})[:6])}" for t, A in sorted(P.W.items(), key=lambda x: -len({a['f']['mod'] for a in x[1]})) if len({a["f"]["mod"] for a in A}) > 1) or "- none seen"))
     bym, byt = collections.defaultdict(list), collections.defaultdict(list)
     for g in G:
@@ -570,17 +626,17 @@ Record every result with `survey.py mark`. "Untested" is never "safe".
         if g["kind"] == "pair": byt[g["thing"]].append(g)
     line = lambda g: f"- {g['id']} [{g['score']}] {oneline(g)}: {why(g)}"
     for m in act:
-        d = M[m]; page(P, f"modules/{slug(m)}.md", f"# {m}\n{gen}\n\n## Work starts here\n" + ("\n".join(cut([f"- {kind(s)}: `{label(s)}` {at(s)}" + (f" ({s['entry'][1]})" if s["entry"] else "") + (f" writes {', '.join(w[:6])}" if w else "") for s, w in d["starts"]], 40, "survey.py show PROJECT " + m)) or "- nothing; other modules call it") + "\n\n## Writes\n" + (", ".join(f"[{t}](../stores/{slug(t)}.md)" for t in sorted(d["w"])) or "nothing") + "\n\n## Only reads\n" + (", ".join(sorted(d["r"] - d["w"])) or "nothing") + "\n\n## Gaps\n" + ("\n".join(cut([line(g) for g in bym[m]], 25, "ledger.tsv")) or "none"))
+        d = M[m]; page(P, f"_map/modules/{slug(m)}.md", f"# {m}\n{gen}\n\n## Work starts here\n" + ("\n".join(cut([f"- {kind(s)}: `{label(s)}` {at(s)}" + (f" ({s['entry'][1]})" if s["entry"] else "") + (f" writes {', '.join(w[:6])}" if w else "") for s, w in d["starts"]], 40, "survey.py show PROJECT " + m)) or "- nothing; other modules call it") + "\n\n## Writes\n" + (", ".join(f"[{t}](../stores/{slug(t)}.md)" for t in sorted(d["w"])) or "nothing") + "\n\n## Only reads\n" + (", ".join(sorted(d["r"] - d["w"])) or "nothing") + "\n\n## Gaps\n" + ("\n".join(cut([line(g) for g in bym[m]], 25, "ledger.tsv")) or "none"))
     for t, A in P.W.items():
         seen, L = set(), []
         for a in A:
             k = (a["f"]["id"], a["verb"])
             if k in seen: continue
             seen.add(k); S = sorted({f"{kind(b['start'])} {label(b['start'])}" for b in A if b["f"] is a["f"]}); L.append(f"- {a['verb']} in `{label(a['f'])}` {at(a['f'])}: {', '.join(sorted(a['flags'])) or 'no lock, no condition'}{', in a transaction' if a['tx'] else ''} ({a['how']})\n  started by {', '.join(S[:4])}{f' and {len(S) - 4} more' if len(S) > 4 else ''}" + (f"\n  `{a['q'][:170]}`" if a["q"] else ""))
-        rd = sorted({f"`{label(f)}` {at(f)}" for _, f in P.R.get(t, [])}); page(P, f"stores/{slug(t)}.md", f"# {t}\n{gen}\n\n## Written by\n" + "\n".join(cut(L, 40, f"survey.py show PROJECT {t}")) + "\n\n## Read by\n" + ("\n".join(cut(["- " + x for x in rd], 20, f"survey.py show PROJECT {t}")) or "- nobody that this tool can see") + "\n\n## Gaps\n" + "\n".join(cut([line(g) for g in byt[t]], 25, "ledger.tsv")))
+        rd = sorted({f"`{label(f)}` {at(f)}" for _, f in P.R.get(t, [])}); page(P, f"_map/stores/{slug(t)}.md", f"# {t}\n{gen}\n\n## Written by\n" + "\n".join(cut(L, 40, f"survey.py show PROJECT {t}")) + "\n\n## Read by\n" + ("\n".join(cut(["- " + x for x in rd], 20, f"survey.py show PROJECT {t}")) or "- nobody that this tool can see") + "\n\n## Gaps\n" + "\n".join(cut([line(g) for g in byt[t]], 25, "ledger.tsv")))
     bad = collections.Counter(str(f["bad"]) for f in P.F.values() if f["bad"]); un = [s for s, _ in P.start if not s["entry"]]
     made = {t for f in P.F.values() for t in f["tables"]} | set(P.models.values()); silent = sorted(t for t in made if t not in P.W and t not in NOTNAME)
-    page(P, "COVERAGE.md", f"""# What this map cannot see
+    page(P, "_map/COVERAGE.md", f"""# What this map cannot see
 {gen}
 
 - Files read: {len(P.F)}. Left out on purpose: {dict(P.skipped) or 'none'}.
@@ -606,26 +662,29 @@ def context(P, g):
     return "\n".join(L)
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument("command", choices=["map", "next", "mark", "status", "show"]); p.add_argument("project"); p.add_argument("rest", nargs="*"); p.add_argument("--out"); p.add_argument("--top", type=int, default=5); p.add_argument("--by-dir", type=int, metavar="DEPTH", help="use folders of this depth as modules"); p.add_argument("--module"); p.add_argument("--json", action="store_true"); o = p.parse_args()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument("command", choices=["map", "next", "mark", "status", "show", "read", "note", "shard", "check", "bet", "like"]); p.add_argument("project"); p.add_argument("rest", nargs="*"); p.add_argument("--out"); p.add_argument("--top", type=int, default=5); p.add_argument("--by-dir", type=int, metavar="DEPTH", help="use folders of this depth as modules"); p.add_argument("--module"); p.add_argument("--key"); p.add_argument("--budget", type=int, default=6000, help="read: about how many tokens of code to print"); p.add_argument("--json", action="store_true"); o = p.parse_intermixed_args()
+    if hasattr(signal, "SIGPIPE"): signal.signal(signal.SIGPIPE, signal.SIG_DFL)                # so that `| head` ends quietly
     if not os.path.isdir(o.project): print(f"No such folder: {o.project}", file=sys.stderr); sys.exit(2)
     if not (langs := languages()): print("No parsers found. Run: pip install -r requirements.txt", file=sys.stderr); sys.exit(2)
     P = Project(o.project, o.out, o.by_dir)
     if o.command == "mark":
         if len(o.rest) < 2 or o.rest[1] not in ("clean", "bug", "dead", "blocked", "untested"): print("Use: mark PROJECT G12 clean|bug|dead|blocked|untested \"what was done\"", file=sys.stderr); sys.exit(2)
         if o.rest[1] != "untested" and len(o.rest) < 3: print("Say what was done, so that the next reader can trust it.", file=sys.stderr); sys.exit(2)
-        f = os.path.join(P.out, "ledger.tsv"); L = open(f, encoding="utf-8").read().splitlines(); hit = 0
+        f = os.path.join(P.out, LEDGER); L = open(f, encoding="utf-8").read().splitlines(); hit = 0
         for i, l in enumerate(L):
             c = l.split("\t")
             if c[0] == o.rest[0]: c[2] = o.rest[1]; c[6] = re.sub(r"\s+", " ", " ".join(o.rest[2:])); L[i] = "\t".join(c); hit = 1
         if not hit: print(f"No gap {o.rest[0]}", file=sys.stderr); sys.exit(2)
         open(f, "w", encoding="utf-8").write("\n".join(L) + "\n"); print(f"{o.rest[0]} is now {o.rest[1]}."); return
-    P.load(); write_ledger(P); pages(P)
+    import design
+    P.load(); write_ledger(P); pages(P); design.build(P)
+    if o.command in ("read", "note", "shard", "check", "bet", "like"): sys.exit(getattr(design, "do_" + o.command)(P, o))
     if not P.F: print("No source files that I can read.", file=sys.stderr); sys.exit(2)
-    gi = os.path.join(P.out, ".gitignore"); open(gi, "w").write("cache.json\n"); G = sorted(P.gaps.values(), key=lambda g: (-g["score"], g["id"])); st = collections.Counter(g["status"] for g in G); mods = set(P.mod.values())
+    gi = os.path.join(P.out, ".gitignore"); open(gi, "w").write("cache.json\n"); G = sorted(P.gaps.values(), key=lambda g: (-g["score"], int(g["id"][1:]))); st = collections.Counter(g["status"] for g in G); mods = set(P.mod.values())
     unseen = len(({t for f in P.F.values() for t in f["tables"]} | set(P.models.values())) - set(P.W) - NOTNAME)
     if o.command == "map" and not o.json:
         print(f"{len(P.F)} files in {len(mods)} modules read in {P.seconds:.0f} s ({P.read} were new or changed).\n{len(P.fn)} functions, {len(P.W)} stored things written, {len(P.start)} places where that work starts.\n{len(G)} gaps in the ledger: {sum(g['score'] >= 5 for g in G)} strong, {sum(2 <= g['score'] < 5 for g in G)} medium, {sum(g['score'] < 2 for g in G)} weak.\nNot visible: {len(P.blind)} writes with an unknown target, {sum(P.blindext.values())} files in languages without a parser, {unseen} defined tables with no writer seen. See COVERAGE.md.\nPages: {P.out}/CLAUDE.md")
-    elif o.command == "status": print(", ".join(f"{v} {k}" for k, v in st.most_common()) + f". Strong and untested: {sum(g['score'] >= 5 and g['status'] == 'untested' for g in G)}.\nCannot be seen: {len(P.blind)} unknown targets, {sum(P.blindext.values())} unread files, {sum(P.loose.values())} unclear calls."); [print(f"  {g['id']} {g['status']}: {oneline(g)}: {g['note']}") for g in G if g["status"] not in ("untested",)]
+    elif o.command == "status": print(design.progress(P)); print(", ".join(f"{v} {k}" for k, v in st.most_common()) + f". Strong and untested: {sum(g['score'] >= 5 and g['status'] == 'untested' for g in G)}.\nCannot be seen: {len(P.blind)} unknown targets, {sum(P.blindext.values())} unread files, {sum(P.loose.values())} unclear calls."); [print(f"  {g['id']} {g['status']}: {oneline(g)}: {g['note']}") for g in G if g["status"] not in ("untested",)]
     elif o.command == "next":
         L = [g for g in G if g["status"] == "untested" and (not o.module or o.module in (([g["a"]["start"]["mod"], g["b"]["start"]["mod"]]) if g["kind"] == "pair" else [g["start"]["mod"]]))]; used, pick = collections.Counter(), []
         for g in L:                                                                 # spread over things, so one busy table does not fill the list
@@ -634,11 +693,12 @@ def main():
             if len(pick) >= o.top: break
         print("\n\n".join(context(P, g) for g in pick) or "Nothing left that is untested.")
     elif o.command == "show":
-        w = " ".join(o.rest); hit = [f"{d}/{slug(w)}.md" for d in ("stores", "modules") if os.path.exists(os.path.join(P.out, d, slug(w) + ".md"))]
+        w = " ".join(o.rest); hit = [f"{d}/{slug(w)}.md" for d in ("stores", "modules") if os.path.exists(os.path.join(P.out, "_map", d, slug(w) + ".md"))]
         if w and w.startswith("G") and w[1:].isdigit(): print("\n\n".join(context(P, g) for g in G if g["id"] == w) or "No such gap")
-        elif hit: print("\n".join(open(os.path.join(P.out, h), encoding="utf-8").read() for h in hit))
+        elif hit: print("\n".join(open(os.path.join(P.out, "_map", h), encoding="utf-8").read() for h in hit))
         else:
             f = [x for x in P.fn if w in (x["name"], label(x))]
+            for x in f[:3]: print("\n".join(design.journey(P, x)) + "\n")
             for x in f[:12]: print(f"{label(x)} {at(x)} [{x['mod']}] {kind(x)}\n  writes {[(a[0], a[1]) for a in x['w']]}\n  reads {sorted({a[0] for a in x['r']})}\n  calls {sorted({label(P.fn[i]) for i in x['down']})[:20]}\n  called by {sorted({label(P.fn[i]) for i in x['up']})[:20]}")
             if not f: print("Nothing by that name."); sys.exit(2)
     if o.json: print(json.dumps(dict(files=len(P.F), modules=len(mods), functions=len(P.fn), things=len(P.W), starts=len(P.start), blind=len(P.blind), seconds=round(P.seconds, 1), gaps=[dict(id=g["id"], score=g["score"], status=g["status"], gap=oneline(g), why=why(g), thing=g.get("thing"), starts=[where(g["a"]["start"]), where(g["b"]["start"])] if g["kind"] == "pair" else [where(g["start"])], kind=g["kind"]) for g in G])))

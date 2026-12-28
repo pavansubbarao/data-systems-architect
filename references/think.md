@@ -15,7 +15,7 @@ Ask twice: *what happens if we do nothing?* If the answer is "not much", say so 
 | Rule | someone could change it: a law, a contract, a budget | fixed until its owner says no |
 | Habit | "we always do it like this", "everyone uses it" | open |
 
-Most bad designs come from a habit that was written down as a fact. Name at least one habit out loud.
+Most bad designs come from a habit that was written down as a fact. Name at least one habit out loud. Every rule needs the name of a person, not of a department: a person can say why.
 
 ## 3. Find the one thing that must never be wrong
 Money, a seat, who owns a job, what a person agreed to. For each, answer four questions:
@@ -27,7 +27,9 @@ Money, a seat, who owns a job, what a person agreed to. For each, answer four qu
 Everything else may be late, old or approximate. That is where the savings are.
 
 ## 4. Make it smaller before you make it better
-In this order: remove the need, delay it, do it by hand for now, do it in one place, and only then spread it. A part you do not add cannot fail, page anyone or need a migration.
+In this order, and never backwards: **question** the need, **delete** the part, **simplify** what is left, **speed it up**, and only then **automate** it. (Elon Musk has described nearly the same five steps for his factories.) The common mistake is to make a thing fast that should not exist. If nothing you deleted has to come back, you did not delete enough. A part that is not there cannot fail, page anyone or need a migration.
+
+Then measure the waste: what you spend, divided by the least that nature allows. `fit.py floor` does it for time. A page that takes 900 ms where light needs 12 is not slow because of physics, and that ratio tells you how much is left to win.
 
 ## 5. Build up from nothing
 Start with one program and one table. Push on it with real numbers and one failure at a time. Add a part only when you can finish this sentence: *"Without it, on this day, this number passes this limit."* Parts that cannot finish the sentence go.
@@ -49,7 +51,9 @@ Then ask *why was this easy to get wrong?* and *where else is the same shape?* `
 - What would change your mind? If nothing would, you are defending, not thinking.
 - Which step cannot be undone? Decide everything else today; take your time over that one.
 
-## 8. Buy the cheapest evidence
+## 8. Bet, then buy the cheapest evidence
+Before any test, write down how sure you are, in percent. Afterwards, compare. Over ten or twenty bets this shows whether your instinct is worth following, and nobody can move the goal. For collisions, `survey.py bet` keeps the score.
+
 Order the open questions by *how much the answer would change the design*, divided by *how long it takes to find out*. Take the top one. A ten-line script against a throwaway server beats an hour of argument. Then come back to step 2: something you called a fact may have been a habit.
 
 ## Report

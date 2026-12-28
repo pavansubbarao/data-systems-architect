@@ -2,7 +2,7 @@
 
 [![test](https://github.com/pavansubbarao/data-systems-architect/actions/workflows/test.yml/badge.svg)](https://github.com/pavansubbarao/data-systems-architect/actions/workflows/test.yml)
 
-**Find the bugs that only appear when two things happen at once, or when something dies halfway. In any language.**
+**Find the bugs that only appear when two things happen at once, or when something dies halfway. In any language, in projects of any size.**
 
 Reading code often misses these bugs. This project runs your real program, stops it at every gap, and lets a second worker in or kills it there. Then it checks whether the result still makes sense.
 
@@ -61,23 +61,48 @@ Programs change shared data by talking to a server: Postgres, MySQL, Redis, a me
 | What if the connection breaks once? | `cut`: break it, let the program cope | Report the error, or retry safely |
 | What if it worked but we never heard? | `lost`: deliver, drop the reply, run it again | An idempotency key |
 
-## Map a whole project first
+## Recover the design of a whole project
 
 ```
 pip install -r scripts/requirements.txt
 python3 scripts/survey.py map path/to/project
-python3 scripts/survey.py next path/to/project
 ```
 
-It parses the code with tree-sitter (Java, Kotlin, Scala, C#, Go, Python, JavaScript, TypeScript, Ruby, PHP, Rust, C, C++, MyBatis and SQL files), follows calls from each request, message or timer to the data it changes, and writes a small library of pages: one per module, one per table, key or queue, and a ledger of collisions to test. Mark what you tested; the next run keeps it and reads only what changed.
+It parses the code with tree-sitter (Java, Kotlin, Scala, C#, Go, Python, JavaScript, TypeScript, Ruby, PHP, Rust, C, C++, MyBatis and SQL files) and writes `.data-brain/`, a small library of pages in the project:
 
-| Project | Modules | Files read | Time |
+- **The design**: layers, circles, which module owns which data, which caches are copies of what
+- **Journeys**: one request from its first line to its last change, step by step
+- **States**: every place that moves a row from one state to another, and whether it looked first
+- **A ledger** of collisions to test, and **what it could not see**. Read that page first
+
+| Project | Modules | Files | Time |
 |---|---|---|---|
-| Apache DolphinScheduler | 118 | 2,674 | 6 s |
-| Apache Airflow | 165 | 5,442 | about 30 s |
-| Apache ShardingSphere | 254 | 5,266 | 11 s |
+| Apache DolphinScheduler | 118 | 2,674 | 8 s |
+| Apache ShardingSphere | 254 | 5,266 | 20 s |
 
-(Two processor cores. Only modules with code that it can parse are counted.) A row is a question, not a verdict, and `COVERAGE.md` lists what it could not see. Read that page first.
+(Two processor cores. Later runs read only what changed.)
+
+### It does not let you pretend
+
+- `survey.py read` prints the next code that touches data and that nobody has read. `status` shows the count, so "we understand it" is a number. Changed code becomes unread again.
+- `survey.py bet G12 70` makes you say how sure you are **before** the test. Later it tells you whether you see ghosts or are too kind to the code.
+- `survey.py like G12` takes a proven bug, removes the names, and lists its relatives in the whole project.
+- `survey.py check` fails when a rule or a report points at code that is no longer there.
+
+## Shard it, cache it, or leave it alone
+
+`scripts/fit.py` answers from your own traffic, one row per request, instead of from advice.
+
+| Command | Tells you |
+|---|---|
+| `fit.py shard day.csv --keys customer_id,order_id` | how uneven the split is, which transactions it tears apart, and after how many machines more are useless |
+| `fit.py cache day.csv --key product_id` | the hit rate for every cache size at once, how old the answers get, and what an empty cache does to your database |
+| `fit.py load --rate 800 --work-ms 9 --workers 8` | waiting time, and how long a backlog lasts |
+| `fit.py floor --measured-ms 900 --km 6000 --trips 7` | what light and wires need at the least, against what you spend |
+
+The cache curve is exact for a cache that throws out what was used longest ago; the tests compare it with a real one for every size.
+
+**Then attack the copy.** `wire_test.py --also` puts a database and its cache under the same test. In [examples/cache](examples/cache) the usual code, look, load, fill, leaves the old price in the cache for ever at 1 of 7 gaps.
 
 ## Test a running app, and every pair of actions
 
@@ -150,6 +175,7 @@ For the Claude app, zip the folder and upload it as a skill, if your plan allows
 | You want to | Try asking |
 |---|---|
 | Grasp a big project | "Map this project and show me where two actions can collide" |
+| Scale something | "Should we shard or cache this? Here is a day of traffic" |
 | Hunt for timing bugs | "Find a race condition in this project and prove it" |
 | Design something new | "Design an order system for 500 writes a second" |
 | Review what you have | "Why did we lose data in this failover?" |
@@ -163,7 +189,7 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 ## Limits, so you can trust the rest
 
 - **An action nobody can see.** `survey.py` and `discover.py` find most writes you forgot. A write in another repository, in a trigger, or built at run time and never run stays hidden.
-- **The map sees shapes.** On a made-up project of 210 modules it found all 115 planted faults and accused none of 95 safe look-alikes, but the same author wrote both. On four real projects, a fault that was already known was in the ledger each time, in the first fifth of the rows. Two of those rows stay after the fix: only a test sees behaviour.
+- **The map sees shapes.** On a made-up project of 210 modules it found all 115 planted faults and accused none of 95 safe look-alikes, but the same author wrote both. On four real projects, a fault that was already known was in the ledger each time, in the first fifth of the rows. Two of those rows stay after the fix: only a test sees behaviour. Links between functions are found by name and type, so some are missing and a few are wrong.
 - **Memory tests go step by step.** Faults that need a processor to reorder memory still need Go's race detector, ThreadSanitizer, Loom or jcstress.
 - **Not visible:** machines whose clocks disagree. No lead does not mean no bug.
 - **It refuses what it cannot judge:** a program that fails alone, an outcome that changes by itself, or a server on another machine.
@@ -183,7 +209,8 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 
 ```
 SKILL.md                 the catalog: which file to open for which task
-scripts/                 project map, wire, memory and Python testers, settings check, replay page, labs
+scripts/                 project map, traffic arithmetic, wire, memory and Python testers, settings check,
+                         replay page, labs
 references/              seven facts, twelve principles, one guide per task,
                          11 product pages, 22 patterns, 14 real failures
 examples/  tests/        bugs you can run, and tests for the tools

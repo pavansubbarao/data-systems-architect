@@ -39,7 +39,7 @@ def shape(key): return re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{12,}|\d+|\{[^
 def finger(q):
     """One statement with its values blanked out, except short words such as a state."""
     q = re.sub(r"\s+", " ", re.sub(r"\$\d+|\?|:\w+\b|%s|\b\d+(?:\.\d+)?\b", "?", q)).strip().rstrip(";").lower()
-    q = re.sub(r"'(?!\w{1,20}')(?:[^']|'')*'", "?", q); return re.sub(r"\s*([=<>,()])\s*", r"\1", re.sub(r'["`]', "", q))[:300]
+    q = re.sub(r"'((?:[^']|'')*)'", lambda m: m[0] if re.fullmatch(r"\w{1,20}", m[1]) else "?", q); return re.sub(r"\s*([=<>,()])\s*", r"\1", re.sub(r'["`]', "", q))[:300]
 def sql_writes(q):
     whole = q; q = re.sub(r"--[^\n]*|/\*.*?\*/", " ", q, flags=re.S); q = re.sub(r"'(?:[^']|'')*'", "''", q)
     out = {f"{v} {bare(m[1])}" for v, p in SQL for m in p.finditer(q)}

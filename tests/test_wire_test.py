@@ -73,3 +73,11 @@ ThreadingHTTPServer(("127.0.0.1", int(os.environ["APP_PORT"])), H).serve_forever
     code, res = run("call", "--mode", "pause", "--service", f'exec "{sys.executable}" "{tmp_path / "srv"}.py"')
     assert code == 1 and '"A": ["ok", "yes"], "B": ["ok", "yes"]' in res[0]["leads"][0]["outcome"]
 def test_program_that_fails_alone_is_refused(run): assert run("broken")[0] == 2
+
+def test_a_cache_and_its_database(run, tmp_path):
+    """Two servers: the first is the truth, the second a copy. A slow reader brings the old value back."""
+    srv = Counter(("127.0.0.1", 0), Talk); threading.Thread(target=srv.serve_forever, daemon=True).start(); both = CLIENT + 'd=socket.create_connection(("127.0.0.1",int(os.environ["PORT2"])));g=d.makefile("r")\ndef copy(q): d.sendall((q+"\\n").encode()); return int(g.readline())\n'
+    A = dict(fresh='ask("set 1"); copy("set 0")', read='if not copy("get"): n=ask("get"); copy(f"set {n}")', write='ask("set 2"); copy("set 0")', see='x=copy("get"); print("right" if x in (0, ask("get")) else "old")')
+    for k, v in A.items(): (tmp_path / f"{k}2.py").write_text(both + v)
+    c = lambda k: f'"{sys.executable}" "{tmp_path / k}2.py"'; more = ["--also", f"127.0.0.1:{srv.server_address[1]}", "--setup", c("fresh"), "--observe", c("see"), "--mode", "pause"]
+    code, res = run("safe", *more, "--a", c("read"), "--b", c("write")); srv.shutdown(); assert code == 1, res; assert res[0]["tried"] == 3 and '"old"' in res[0]["leads"][0]["outcome"]

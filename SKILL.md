@@ -1,15 +1,15 @@
 ---
 name: data-systems-architect
-description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "map this whole project", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
+description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "map this whole project", "reverse engineer this", "should we shard or cache", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
 ---
 
 # Data Systems Architect
 
-Seven facts about computers force twelve principles. Every design choice should trace back through a principle to a fact, and forward to a test that could prove it wrong.
+Seven facts about computers force twelve principles. Every choice should trace back to a fact, and forward to a test that could prove it wrong.
 
-This file is a catalog. Load only what the route below names. Never read all twelve principles at once.
+This file is a catalog. Load only what the route names.
 
-**The problem comes first.** The routes are tools, not rules. If the request is large, stuck, or arrives with a solution inside it, read [references/think.md](references/think.md) before you pick a route, and leave a route when the facts say so.
+**The problem comes first.** Question, delete, simplify, speed up, automate, in that order. If the request is large, stuck, or arrives with a solution inside it, read [references/think.md](references/think.md) first, and leave a route when the facts say so.
 
 ## Route
 
@@ -18,10 +18,11 @@ This file is a catalog. Load only what the route below names. Never read all twe
 | design or build something new | **Design** | copy the workspace, run stages 01 to 07 |
 | judge or fix something that exists | **Review** | [references/review.md](references/review.md) |
 | hunt for an unreported fault in a codebase | **Find** | [references/find.md](references/find.md) |
-| grasp a whole project, 5 or 300 modules, and its gaps | **Survey** | [references/whole-project.md](references/whole-project.md) |
+| recover the design of a whole project, 5 or 300 modules, and its gaps | **Survey** | [references/whole-project.md](references/whole-project.md) |
 | understand an idea | **Teach** | [references/teach.md](references/teach.md), then one principle file |
 | run, migrate, repair, restore or rescue a live system | **Operate** | [references/operate.md](references/operate.md) |
 | check a claim, a rule of thumb or someone's advice | **Challenge** | [references/claims.md](references/claims.md) |
+| shard, cache, queue, or make something fast | **Scale** | [references/scale.md](references/scale.md) |
 | settle one narrow choice | **Decide** | one or two principle files, answer in the decision format |
 
 ## Pick the principle
@@ -74,8 +75,8 @@ Used in every mode:
 
 ## Rules that always hold
 
-- **Numbers first.** No target or load number means no architecture. Estimate, label it as an estimate, and move on.
+- **Numbers first.** No load number, no architecture. Estimate, and label it.
 - **Start with one machine and a standby.** Every added part must name the number or rule that one machine cannot meet.
 - **Check current facts** in the vendor's own documentation. Limits, prices and defaults change.
 - **Say what is not known.** Mark it `ASSUMED:`.
-- **Never run failure drills on live systems** without the person's clear approval for that system and that time.
+- **Never run failure drills on live systems** without clear approval for that system and time.

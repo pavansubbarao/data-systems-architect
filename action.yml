@@ -7,11 +7,12 @@ inputs:
   b: {description: "The action that runs in the gaps. Default: the same as a", default: ""}
   observe: {description: "Command that prints the outcome in a stable form", required: true}
   mode: {description: "pause, cross, kill, lost, cut, inside, or several with commas", default: "pause"}
+  also: {description: "A second server, such as a cache. Commands reach it on $PORT2", default: ""}
   service: {description: "Command that starts a server to test. It must listen on $APP_PORT", default: ""}
   db: {description: "For mode inside: postgres:// or mysql:// address of the same throwaway database, with rights to add triggers", default: ""}
 runs:
   using: composite
   steps:
     - shell: bash
-      env: {TO: "${{ inputs.to }}", SETUP: "${{ inputs.setup }}", A: "${{ inputs.a }}", B: "${{ inputs.b }}", OBSERVE: "${{ inputs.observe }}", MODE: "${{ inputs.mode }}", SERVICE: "${{ inputs.service }}", DB: "${{ inputs.db }}", TOOL: "${{ github.action_path }}/scripts/wire_test.py"}
-      run: python3 "$TOOL" --to "$TO" --setup "$SETUP" --a "$A" --b "${B:-$A}" --observe "$OBSERVE" --mode "$MODE" ${SERVICE:+--service "$SERVICE"} ${DB:+--db "$DB"}
+      env: {TO: "${{ inputs.to }}", SETUP: "${{ inputs.setup }}", A: "${{ inputs.a }}", B: "${{ inputs.b }}", OBSERVE: "${{ inputs.observe }}", MODE: "${{ inputs.mode }}", SERVICE: "${{ inputs.service }}", DB: "${{ inputs.db }}", ALSO: "${{ inputs.also }}", TOOL: "${{ github.action_path }}/scripts/wire_test.py"}
+      run: python3 "$TOOL" --to "$TO" --setup "$SETUP" --a "$A" --b "${B:-$A}" --observe "$OBSERVE" --mode "$MODE" ${SERVICE:+--service "$SERVICE"} ${DB:+--db "$DB"} ${ALSO:+--also "$ALSO"}
