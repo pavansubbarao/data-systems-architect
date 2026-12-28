@@ -1,15 +1,15 @@
 ---
 name: data-systems-architect
-description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "map this whole project", "reverse engineer this", "should we shard or cache", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
+description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "check my change before I merge", "map this whole project", "reverse engineer this", "should we shard or cache", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
 ---
 
 # Data Systems Architect
 
 Seven facts about computers force twelve principles. Every choice should trace back to a fact, and forward to a test that could prove it wrong.
 
-This file is a catalog. Load only what the route names.
+Load only what the route names.
 
-**The problem comes first.** Question, delete, simplify, speed up, automate, in that order. If the request is large, stuck, or arrives with a solution inside it, read [references/think.md](references/think.md) first, and leave a route when the facts say so.
+**The problem comes first.** Question, delete, simplify, speed up, automate, in that order. If the request is large, stuck, or already a solution, read [references/think.md](references/think.md) first, and leave a route when the facts say so.
 
 ## Route
 
@@ -18,7 +18,8 @@ This file is a catalog. Load only what the route names.
 | design or build something new | **Design** | copy the workspace, run stages 01 to 07 |
 | judge or fix something that exists | **Review** | [references/review.md](references/review.md) |
 | hunt for an unreported fault in a codebase | **Find** | [references/find.md](references/find.md) |
-| recover the design of a whole project, 5 or 300 modules, and its gaps | **Survey** | [references/whole-project.md](references/whole-project.md) |
+| check one change before it is merged | **Guard** | [references/guard.md](references/guard.md) |
+| recover the design and gaps of a whole project | **Survey** | [references/whole-project.md](references/whole-project.md) |
 | understand an idea | **Teach** | [references/teach.md](references/teach.md), then one principle file |
 | run, migrate, repair, restore or rescue a live system | **Operate** | [references/operate.md](references/operate.md) |
 | check a claim, a rule of thumb or someone's advice | **Challenge** | [references/claims.md](references/claims.md) |
@@ -53,7 +54,7 @@ The seven facts: [references/facts.md](references/facts.md). Sources and video t
 
 ## Design mode
 
-1. Run `python scripts/new_design.py <name> <target-folder>`. It copies the blank workspace and the principles into it.
+1. Run `python scripts/new_design.py <name> <target-folder>`.
 2. Open the new workspace's `CLAUDE.md` and follow it. It routes from there.
 3. Stop at every human check. The person reads and edits each output before the next stage starts.
 4. After each stage run `python _scripts/check_design.py`. Fix what it reports before asking for the check.

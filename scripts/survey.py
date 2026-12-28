@@ -27,7 +27,7 @@ import argparse, collections, hashlib, json, os, re, signal, subprocess, sys, ti
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discover import REDIS, SQL, bare, finger, shape
-VERSION = 32
+VERSION = 35
 EXT = {".java": "java", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".tsx": "tsx", ".go": "go", ".rb": "ruby", ".php": "php", ".cs": "c_sharp", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".cxx": "cpp"}
 BLIND = {".ex", ".exs", ".erl", ".clj", ".swift", ".dart", ".pl", ".lua", ".fs", ".vb", ".groovy", ".hs", ".ml", ".vue", ".svelte", ".cbl", ".pls", ".pkb"}
 BUILD = re.compile(r"(^|/)(pom\.xml|package\.json|go\.mod|Cargo\.toml|build\.gradle(\.kts)?|pyproject\.toml|setup\.py|composer\.json|mix\.exs|[^/]+\.(csproj|gemspec))$")
@@ -51,7 +51,7 @@ SURESEND = {"convertandsend", "basicpublish", "sendmessagebatch", "apply_async",
 OUTSIDE = re.compile(r"(^|\W)(axios|requests|httpx|resttemplate|webclient|httpclient|http\.(post|get|do|newrequest)|okhttp\w*|got|fetch|superagent|urllib\w*|stripe|twilio|sendgrid|faraday|httparty|net::http|curl_exec|guzzle|feign\w*|\w*restclient)\b", re.I)
 LOCK = re.compile(r"\bfor\s+(update|no\s+key\s+update|share)\b|select_for_update|pessimistic_write|lockforupdate|with_lock|\.lock\(\s*(true|\{)|with\s*\(\s*updlock|clause\.locking|withlock\b|pg_(try_)?advisory\w*lock|get_lock\(", re.I)
 MUTEX = re.compile(r"\b(trylock|setifabsent|redlock|acquirelock|tryacquire|lockinterruptibly|setnx)\b|redissonclient|@lock4j|@distributedlock|@redislock|\.(lock|acquire)\(\)|['\"]nx['\"]", re.I)
-TX = re.compile(r"@transactional|\btransaction\w*\s*[.(]|\$transaction|\batomic\b|begintx|begin_nested|\bwithtransaction|transactiontemplate|inTransaction|\.begin\(|db::transaction|begintransaction|createsavepoint", re.I)
+TX = re.compile(r"@transactional|\btransactions?\s*(?:\(|\.\s*(?:atomic|begin|commit|rollback|run|execute|on_commit|mark|create|with|set))|\btransaction(?:al|manager|scope|template|operator|runner|wrapper|helper|util|status|definition|provider|context|service|sync)\w*\s*[.(]|\.transaction\s+do\b|\$transaction|\batomic\b|begintx|begin_nested|\bwithtransaction|transactiontemplate|inTransaction|\.begin\(|db::transaction|begintransaction|createsavepoint", re.I)
 ENTRY = [("request", re.compile(r"@(Request|Get|Post|Put|Patch|Delete)Mapping\b|@(GET|POST|PUT|DELETE|PATCH)\b|@(Get|Post|Put|Patch|Delete)\(|\[Http(Get|Post|Put|Patch|Delete)|@\w+\.(route|get|post|put|patch|delete|websocket)\(|@api_view|@(Query|Mutation)(Mapping)?\(|\[Route\(")),
          ("message", re.compile(r"@(Kafka|Rabbit|Jms|Sqs|RocketMQMessage|Stream|Pulsar)Listener|@(TransactionalEvent|Event)Listener|@(MessagePattern|EventPattern|OnEvent|Process|Processor|RabbitSubscribe|SqsMessageHandler)\b|@(shared_task|\w+\.task)\b|@StreamListener|@receiver\(|@app\.task")),
          ("timer", re.compile(r"@(Scheduled|Schedules|XxlJob|Cron|Interval|Timeout|ElasticScheduled|Every)\b|@periodic_task|@repeat_every|@\w+\.scheduled_job", re.I))]
@@ -253,6 +253,8 @@ def read_file(job):
         if m:                                                                      # the row is locked, but nobody looks whether it is still what the caller saw
             v = m[1] or m[3]; rest = body[m.end():].partition("\n")[2]
             if v not in ("sql", "query", "qs", "queryset", "stmt", "q", "rows") and re.search(rf"\b{v}\b", rest) and not re.search(r"\b(find|get|fetch|first|select|reload|refresh)\w*\([\s\S]*\bif\b", rest) and re.search(r"save|update|create|delete|insert|[-+]=|destroy", rest) and not re.search(rf"\b(if|unless|elif|while|when|assert|switch|return\s+if|raise|throw|guard|exists?|match|case)\b[^\n]*\b{v}\b|\b{v}\b[^\n]*(\?|\bif\b|\bunless\b)|\b\w*(validate|check|ensure|assert|verify)\w*!?\(", rest, re.I): f["flags"].append("blindlock")
+        if re.search(r"\b(\w+)\.(\w+)\s*[-+]=\s*[\w.(]|\b(\w+)\.(\w+)\s*=\s*\3\.\4\s*[-+]\s*\w|\.set(\w+)\(\s*\w+\.get\5\(\)\s*(?:[-+]|\.(?:add|subtract)\()", re.sub(r"\b(self|this|len|i|index|count|offset|total|result|logger)\.\w+\s*[-+]=[^\n]*|[-+]=\s*[\"'`f\[][^\n]*", "", body)): f["flags"].append("math")
+        if marks_early(body): f["flags"].append("tooearly")
         if re.search(r"\bpipeline\(|\bmulti\(\)|\.multi\b", body): f["flags"].append("pipe")
         if re.search(r"\bif\b|\bwhen\b|\bunless\b|\bswitch\b|\bguard\b", body): f["flags"].append("if")
         f["flags"] = sorted(set(f["flags"]))
@@ -281,6 +283,28 @@ def mybatis(text, out):
     return out
 
 # ---- the whole project
+THE_WORK = r"\b\w*(?:apply|credit|charge|refund|transfer|deliver|fulfil|grant|activate|provision|send|publish|dispatch|enqueue|perform_async)\w*!?\s*\("
+
+
+def marks_early(body):
+    """Look a record up, stop if it is there, save that same kind of record, and only then do the outside work."""
+    body = re.sub(r"(?m)^\s*(//|#|\*).*$|\b_?(?:logger|log|console|logging)\.\w+\(.*", "", body)
+    for m in re.finditer(r"\b(\w+)(?:\.objects)?\.(?:get|find|filter|first|exists|where|select|lookup)\w*\??\s*\(", body, re.I):
+        who, rest = m.group(1), body[m.end():]
+        name = re.search(r"(\w+)\s*:?=\s*(?:await\s+)?[\w.]*$", body[:m.start()])
+        line = body[body.rfind("\n", 0, m.start()) + 1:m.start()]
+        if re.search(r"\bif\b", line) or re.search(r"\bif\b[^\n]*$", rest[:rest.find("\n")]):
+            asks = re.search(r"exist|any\b|has[A-Z_]", body[m.start():m.end()] + rest[:rest.find("\n")], re.I) and not re.search(r"!\s*(?:\(|await|\w)|\bnot\b", line)
+            stop = re.search(r"\breturn\b[^\n]*\n", rest[:400]) if asks else None
+        elif name: stop = re.search(r"\bif\s*\(?\s*" + re.escape(name.group(1)) + r"\b\s*(?:!==?\s*(?:null|nil|undefined)|is not (?:null|None)|\)|:|\{|\n)(?:[^\n]*\n){1,6}?[^\n]*\breturn\b[^\n]*\n", rest[:900])
+        else: stop = None
+        if not stop: continue
+        after = rest[stop.end():]
+        proof = re.search(r"\b" + re.escape(who) + r"(?:\.objects)?\.(?:create|insert|save|add|store|record)\w*!?\s*\(", after, re.I)
+        if proof and re.search(THE_WORK, after[proof.end():], re.I): return True
+    return False
+
+
 class Project:
     def __init__(self, root, out=None, dirs=None):
         self.root = os.path.abspath(root); self.out = out or os.path.join(self.root, ".data-brain"); self.dirs = dirs
@@ -490,6 +514,7 @@ class Project:
                 f = self.fn[i]; self.find("several writes, no transaction", s, f"changes {', '.join(sorted(T)[:4])}{' and more' if len(T) > 4 else ''} one after the other; a crash in between leaves half", ("", "", f["line"], f), "F3", "P07", "kill", 2 if "pipe" in f["flags"] else 3)
             for i, (d, via, tx, mu) in seen.items():
                 f = self.fn[i]
+                if "tooearly" in f["flags"] and not tx and any(self.fn[j]["w"] for j in [i, *f["down"]]): self.find("marked done before it is done", s, f"{label(f)} saves the proof that it handled this, and does the work afterwards; if the work fails, the retry sees the proof and stops", ("", "", f["line"], f), "F3", "P08", "kill", 5)
                 if "blindlock" in f["flags"] and via is not None and any("if" in self.fn[j]["flags"] for j in seen if j != i) and any(self.fn[j]["w"] for j in [i, *f["down"]]): self.find("locks, but never looks again", s, f"{label(f)} takes the lock and goes on without checking the state again; a second caller that waited does it all twice", ("", "", f["line"], f), "F5", "P07", "pause", 4)
             if db and msg and not any("outbox" in a["thing"] for a in db): self.find("two stores, one after the other", s, f"writes {names(db)}, then sends {msg[0][1]}", msg[0], "F3", "P11", "kill", 4)
             if db and ext: z = next((z for z in ext if z[4]), None); self.find("outside call inside a transaction" if z else "outside call and a stored change", s, f"writes {names(db)}, and calls {(z or ext[0])[1]}", z or ext[0], "F3", "P08", "lost", 4 if z else 3)
@@ -560,6 +585,7 @@ class Project:
         if gone(a) and b is not a and b["verb"].startswith("insert") and any(t == thing for i in b["seen"] for t, _, _ in self.fn[i]["r"]) or gone(a) and "once" in b["flags"]: s += 3; why.append(f"{label(b['f'])} finds the old row and relies on it while it is being removed")
         elif b["verb"].startswith("insert") and a["rmw"] and b is not a: s -= 2                          # a new row does not disturb an old one
         if "guessed" in a["how"] or "variable" in a["how"]: s -= 1
+        if "math" in a["f"]["flags"] and a["rmw"]: s += 2; why.append("works out the new number in memory and saves it over whatever is there")
         held = [i for i in route(a)[:-1] if self.fn[i]["flags"] & {"lock"}]
         if held and a["rmw"]: s -= 2; why.append(f"but {label(self.fn[held[-1]])} above it takes a lock: does that lock cover this row?")
         if a["kinds"] <= {"program"}: s -= 2

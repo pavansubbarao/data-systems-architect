@@ -61,6 +61,24 @@ Programs change shared data by talking to a server: Postgres, MySQL, Redis, a me
 | What if the connection breaks once? | `cut`: break it, let the program cope | Report the error, or retry safely |
 | What if it worked but we never heard? | `lost`: deliver, drop the reply, run it again | An idempotency key |
 
+## Check one change before you merge it
+
+```
+pip install -r scripts/requirements.txt
+python3 scripts/before_merge.py path/to/project
+```
+
+```
+1. coupon: redeem against itself
+   What could happen  Two of these at the same moment can both act on the same old answer.
+                      One change is lost, or a rule is broken.
+   Where              views.py:5  redeem
+   Usual cure         Do it in one conditional statement, or take the lock before reading.
+   Prove it           wire_test.py --mode pause,kill
+```
+
+It works out the design before and after your change and speaks **only about what you added**, or tells you what you closed. Nothing has to be running. On 134 real commits from six large projects it spoke on 7. A line is a question, not a verdict: the tester below gives the answer.
+
 ## Recover the design of a whole project
 
 ```

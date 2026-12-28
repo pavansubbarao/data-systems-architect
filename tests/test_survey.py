@@ -53,3 +53,17 @@ def test_lock_without_a_second_look(tmp_path):
     code = 'def cancel(c, id):\n    s = Shipment.objects.get(id=id)\n    if s.status == "canceled":\n        raise ValueError\n    undo(s)\ndef undo(s):\n    s = Shipment.objects.select_for_update().get(id=s.id)\n%s    s.status = "canceled"\n    s.save()\nclass Base(models.Model):\n    pass\nclass Shipment(Base):\n    pass\n'
     K = "locks, but never looks again"; p = project(tmp_path, code % ""); G = survey(p)["gaps"]; assert any(g["kind"] == K and "undo" in g["gap"] for g in G) and any(g["thing"] == "shipment" for g in G)     # Shipment is a model only through its parent
     project(tmp_path, code % '    if s.status == "canceled":\n        return\n'); assert not any(g["kind"] == K for g in survey(p)["gaps"])
+
+
+def test_marked_done_before_it_is_done():
+    import sys, pathlib
+    sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "scripts"))
+    from survey import marks_early
+    look = "var seen = await _payments.GetByGatewayIdAsync(id);\nif (seen != null)\n{\n    return Ok();\n}\n"
+    save, work = "await _payments.CreateAsync(row);\n", "await ApplyCreditAsync(row);\n"
+    assert marks_early(look + save + work)
+    assert marks_early("if Payment.objects.filter(ref=ref).exists():\n    return\nPayment.objects.create(ref=ref)\nsend_goods(order)\n")
+    assert not marks_early(look + work + save)                                   # work first, proof after
+    assert not marks_early(look + "await _audit.CreateAsync(row);\n" + work)     # saves something else
+    assert not marks_early(look.replace("!= null", "== null") + save + work)      # stops when it is missing
+    assert not marks_early("if Report.exists?(id)\n  return\nend\nRefresh.create(key)\nWorker.perform_async(id)\n")
