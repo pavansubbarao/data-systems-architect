@@ -6,7 +6,7 @@ inputs:
   a: {description: "The action to test", required: true}
   b: {description: "The action that runs in the gaps. Default: the same as a", default: ""}
   observe: {description: "Command that prints the outcome in a stable form", required: true}
-  mode: {description: "pause, cross, kill, lost, or several with commas", default: "pause"}
+  mode: {description: "pause, cross, kill, lost, cut, or several with commas", default: "pause"}
   service: {description: "Command that starts a server to test. It must listen on $APP_PORT", default: ""}
 runs:
   using: composite

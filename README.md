@@ -58,6 +58,7 @@ Programs change shared data by talking to a server: Postgres, MySQL, Redis, a me
 | What if someone else gets in here? | `pause`: hold the message, run the second worker, go on | A lock, or one atomic step |
 | What if we die before this is sent? | `kill`: stop the program, run it again | One transaction |
 | What if both stop halfway? | `cross`: hold one, then the other, let both finish | Lock in one fixed order, or one atomic step |
+| What if the connection breaks once? | `cut`: break it, let the program cope | Report the error, or retry safely |
 | What if it worked but we never heard? | `lost`: deliver, drop the reply, run it again | An idempotency key |
 
 ## Test a running app, and every pair of actions
@@ -134,7 +135,14 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 - **Memory races between two waits** need the language's own tool, such as Go's race detector, Loom for Rust or jcstress for Java. For Python, `gap_test.py` is included.
 - **It refuses what it cannot judge:** a program that fails alone, an outcome that changes by itself, or a server on another machine.
 - **A lead is not a verdict.** Someone still has to say who is hurt.
-- **How well does it find bugs by itself?** We do not know yet. In a blind test, an earlier version, without these testers, found no more known bugs than the same AI without the skill (2 of 6 each). The testers have not had a blind test.
+- **How well does it find bugs by itself?** We tested it blind, with answers and scoring rules fixed beforehand. The same AI hunted for known bugs with and without the skill, one run each:
+
+  | Test | With the skill | Without it |
+  |---|---|---|
+  | Early version, before the testers existed, 6 bugs | 2 | 2 |
+  | Version with the testers, 4 fresh bugs | 3 | 2 |
+
+  One bug more in one run could be luck. Both sides proved most of their findings by running the code. The AI wrote most of its own tests and never used the wire tester. So this does not show that the skill makes an AI better at finding bugs. What the testers do is make a failure easy to repeat, watch and keep as a test.
 - Trying every timing is an established idea in testing research. This project makes it easy to use on ordinary programs.
 - Linux, macOS or WSL. **Use a throwaway server only:** the setup command runs before every try.
 

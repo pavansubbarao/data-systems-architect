@@ -17,7 +17,7 @@ class Talk(socketserver.StreamRequestHandler):
 
 CLIENT = ('import os,socket,sys;c=socket.create_connection(("127.0.0.1",int(os.environ["PORT"])));f=c.makefile("r")\n'
           'def ask(q): c.sendall((q+"\\n").encode()); return int(f.readline())\n')
-ACTS = {"set0": 'ask("set 0")', "show": 'print(ask("get"))', "unsafe": 'n=ask("get"); ask(f"set {n+1}")', "safe": 'ask("add 1")', "silent": 'pass', "broken": 'sys.exit(3)'}
+ACTS = {"set0": 'ask("set 0")', "show": 'print(ask("get"))', "unsafe": 'n=ask("get"); ask(f"set {n+1}")', "safe": 'ask("add 1")', "silent": 'pass', "hides": 'try: ask("add 1")\nexcept Exception: pass', "broken": 'sys.exit(3)'}
 
 @pytest.fixture
 def run(tmp_path):
@@ -38,6 +38,9 @@ def test_atomic_update_is_quiet(run): assert run("safe", "--mode", "pause")[0] =
 def test_kill_before_delivery_is_harmless_here(run): assert run("safe", "--mode", "kill")[0] == 0
 def test_lost_reply_means_done_twice(run):
     code, res = run("safe", "--mode", "lost"); assert code == 1 and '"2"' in res[0]["leads"][0]["outcome"]
+def test_broken_connection(run):
+    assert run("safe", "--mode", "cut")[0] == 0                     # fails loudly, nothing changed
+    code, res = run("hides", "--mode", "cut"); assert code == 1 and '"A": ["ok"' in res[0]["leads"][0]["outcome"]
 def test_own_rule(run): assert run("safe", "--mode", "lost", "--good", '"[12]"')[0] == 0
 def test_cross_and_third_worker(run):
     assert run("unsafe", "--mode", "cross")[0] == 1

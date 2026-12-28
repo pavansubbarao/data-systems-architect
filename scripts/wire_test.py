@@ -14,6 +14,7 @@ Every command gets the port to connect to in $PORT (host 127.0.0.1). For each tr
   cross   hold A at one trip and B at another, let A finish, then B
   kill    kill A before its message is delivered, then run A again (--recover to change that)
   lost    deliver the message, kill A before it hears the reply, then run A again
+  cut     break A's connection once, before the message arrives, and let A cope
 
 --b CMD          the other worker (default: the same as A). --c CMD adds a third, run after B.
 --service CMD    test a running server, in any language. It gets $PORT for its database and must
@@ -23,7 +24,8 @@ Every command gets the port to connect to in $PORT (host 127.0.0.1). For each tr
                  Every pair of actions is tested, each action with itself too.
 
 Default rule. pause and cross: good when the outcome equals some one-at-a-time order. kill and
-lost: good when it equals one clean run. The outcome is what `observe` prints, plus, for pause and
+lost: good when it equals one clean run. cut: good when A says ok and the state is that of a clean
+run, or when A says it failed and nothing changed or all of it did. The outcome is what `observe` prints, plus, for pause and
 cross, whether each worker succeeded and what it printed (--ignore-output leaves that out).
 
   --mode pause,kill,lost   choose the tests (this is the default; cross is slower, so ask for it)
@@ -165,6 +167,10 @@ class Runner:
             if order == orders[0] and good and k not in good:
                 raise Refused(f"The same run gave two different outcomes, so nothing can be compared. Use --hide for times and IDs, or --ignore-output.\n  {list(good)[0]}\n  {k}")
             if name not in good.get(k, "").split(", "): good[k] = f"{good[k]}, {name}" if k in good else name
+        if mode == "cut":
+            clean = json.loads(next(iter(good)))["state"]; self.fresh(); self.serve(self.relay.port); start = json.loads(self.outcome())["state"]; self.stop()
+            say = lambda a, st: json.dumps({"A": [a, ""], "state": st}, sort_keys=True, ensure_ascii=False)
+            return {say("ok", clean): "it coped", say("failed", start): "it failed and nothing changed", say("failed", clean): "it failed after doing everything"}
         self.stop(); return good
     def one(self, mode, k, story=None):
         """Returns (was the gap reached, outcome, did someone wait)."""
@@ -189,6 +195,12 @@ class Runner:
             return watch(n, self.start(cmd, port), cmd)
         def at(n, stage):
             if n != i or stage != ("after" if mode == "lost" else "before") or hit.is_set(): return True
+            if mode == "cut":
+                hit.set(); note("tool", "kill", f"The connection breaks once. Never delivered: {replay.plain(w.held, 100)}")
+                for x in list(w.socks):
+                    try: x.shutdown(socket.SHUT_RDWR)
+                    except OSError: pass
+                return False
             hit.set(); ready.wait(o.limit); what = "The app" if o.service else "Worker A"
             if mode in ("kill", "lost"):
                 note("tool", "kill", f"{what} is killed " + ("before this message is delivered" if mode == "kill" else "after the message arrived, before it hears the reply")); kill(self.app[0].p if self.app else box["A"].p); return False
@@ -220,6 +232,7 @@ class Runner:
             if mode in ("pause", "cross"):
                 moved.wait(o.limit); [t.join(o.limit) for n, t in list(box.items()) if n.startswith("tail")]; got = {"A": ra, "B": box["B"].result(), **({"C": box["C"].result()} if "C" in box else {})}
                 return True, self.outcome(**got), box["late"]
+            if mode == "cut": [t.join(1) for n, t in list(box.items()) if n.startswith("tail")]; return True, self.outcome(A=["ok" if ra[0] == "ok" else "failed", ""]), False
             if o.service: self.stop(); self.serve(self.relay.port)
             note("tool", "go", "Then it is run again, as a retry would"); begin("A", o.recover or o.a).result(); [t.join(1) for n, t in list(box.items()) if n.startswith("tail")]; return True, self.outcome(), False
         finally:
@@ -249,8 +262,8 @@ class Runner:
             while k < o.max and attempt(k): k += 1
         r["cut"] = only is None and r["tried"] >= o.max; return r
 
-SAYS = {"pause": "others let in", "cross": "both stopped halfway", "kill": "killed before delivery, then run again", "lost": "killed before the reply, then run again"}
-TITLE = {"pause": "Another worker gets in while the first is paused", "cross": "Two workers stop halfway, then both go on", "kill": "Killed before the message arrives, then run again", "lost": "The work was done, the reply was lost, so it ran again"}
+SAYS = {"pause": "others let in", "cross": "both stopped halfway", "kill": "killed before delivery, then run again", "lost": "killed before the reply, then run again", "cut": "connection broken once"}
+TITLE = {"pause": "Another worker gets in while the first is paused", "cross": "Two workers stop halfway, then both go on", "kill": "Killed before the message arrives, then run again", "lost": "The work was done, the reply was lost, so it ran again", "cut": "The connection broke once, halfway"}
 def text(r):
     L = [f"{r['mode']} ({SAYS[r['mode']]}): {r['tried']} gaps tried, {len(r['leads'])} gave a bad outcome" + (f", someone had to wait {r['waited']} times" if r["waited"] else "") + (" (stopped at --max)" if r["cut"] else "")]
     L += [f"  normal  {n}: {k}" for k, n in r["normal"].items()]; by = {}

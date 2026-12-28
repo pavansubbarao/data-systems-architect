@@ -26,7 +26,7 @@ python scripts/wire_test.py --to 127.0.0.1:6379 \
   --observe 'redis-cli -p $PORT get stock'
 ```
 
-- `pause` finds races, `kill` finds half-finished work, `lost` finds work done twice after a retry. `cross` stops both workers halfway; it is slower.
+- `pause` finds races, `kill` finds half-finished work, `lost` finds work done twice after a retry. `cross` stops both workers halfway; it is slower. `cut` breaks the connection once, to see whether errors are handled. Ask for `cross` and `cut` by name.
 - A `lost` lead on a call that is not safe to repeat is real. The cure is an idempotency key, not a lock.
 - If a project offers no small command, write a tiny program that calls its public API. Say so in the report.
 

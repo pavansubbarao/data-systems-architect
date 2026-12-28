@@ -22,7 +22,7 @@ Run them with the testers in [testers.md](testers.md). It says which one fits: `
 
 Keep a ledger: pair, gaps tried, outcome. "0 gaps tried" is a failed test, not a pass. A pair you could not run is written as **not tested**, never as safe.
 
-Use the seven shapes to choose which pairs go first:
+Use the nine shapes to choose which pairs go first:
 
 | Shape | Ask | Fact | Principle |
 |---|---|---|---|
@@ -32,6 +32,8 @@ Use the seven shapes to choose which pairs go first:
 | A lease or lock expires while its holder still runs | what if this freezes here for 30 seconds? | F3, F4 | P08 |
 | Two stores written one after the other | what if it dies between them? | F3 | P11, P12 |
 | Locks taken in different orders | who waits for whom? | F5 | P07 |
+| **Stop says done, work goes on**: shutdown waits on an old list, or does not wait at all | what starts after the list was taken? | F3, F5 | P08 |
+| **Same ID, different attempt**: cleanup by ID alone | could a late first attempt undo the second? | F4, F5 | P08 |
 | A scan that grows with history, run on a timer | what does it cost in a year? | F1, F2 | P03 |
 
 The second shape has been the best producer: the authors already agree that the danger is real. List who calls a "must use" helper, then find the path that skips it.
