@@ -2,7 +2,7 @@
 
 One job: find where a real system can break its promise, and rank the findings.
 
-1. **Collect.** Diagram or description, top queries, load numbers, last three incidents. Ask only for what is missing. Read the real configuration where possible; do not assume defaults.
+1. **Collect.** Diagram or description, top queries, load numbers, last three incidents. Ask only for what is missing. Read the real settings with `scripts/db_check.py` where you may; do not assume defaults. Then read the page of each product in [platforms](platforms/index.md).
 2. **Draw the data's path.** For one important write: where it is accepted, when the user is told "done", and every place it is copied to afterwards. Most findings live on this line.
 3. **Walk the seven facts along that path.** At each hop ask:
    - F1: how far does this travel, and how many times per request?

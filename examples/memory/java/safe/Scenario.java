@@ -1,0 +1,1 @@
+class Scenario { public static Object setup() { return new Counter(true); } static Object a(Object w) { return ((Counter) w).sell(); } static Object observe(Object w) { return "left " + ((Counter) w).stock; } }

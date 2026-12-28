@@ -11,14 +11,14 @@ Budget: this file, testers.md, one principle file per lead.
 - Read the project's contribution and AI rules first. Some ban scan-driven reports; some block accounts for duplicates. Obey them or choose another project.
 
 ## 2. Draw the state machine
-List each stored state, every writer that changes it, and which process that writer runs in. Two writers in different processes on one state is where to look.
+For more than a few folders, start with [whole-project.md](whole-project.md): it lists the writers for you. List each stored state, every writer that changes it, and which process that writer runs in. Two writers in different processes on one state is where to look.
 
 ## 3. List the pairs, then run them
 Make one table before reading for bugs. One row per stored state or shared object, one column per actor that touches it: user call, worker, retry, sweeper, timeout, shutdown, first-time setup.
 
 Every pair of actors on one row is a test to run, **including an actor paired with itself**, and every actor is also a kill test. Do the boring pairs too: first use of a lazy connection looks harmless and was missed twice by reading.
 
-Run them with the testers in [testers.md](testers.md). It says which one fits: `wire_test.py` for a program in any language that talks to a server, `gap_test.py` for the inside of Python code.
+Run them with the testers in [testers.md](testers.md), which says which one fits. `discover.py` tells you which actions are missing from the table.
 
 Keep a ledger: pair, gaps tried, outcome. "0 gaps tried" is a failed test, not a pass. A pair you could not run is written as **not tested**, never as safe.
 

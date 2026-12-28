@@ -1,6 +1,6 @@
 ---
 name: data-systems-architect
-description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, or when learning data-intensive application concepts.
+description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "map this whole project", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
 ---
 
 # Data Systems Architect
@@ -9,6 +9,8 @@ Seven facts about computers force twelve principles. Every design choice should 
 
 This file is a catalog. Load only what the route below names. Never read all twelve principles at once.
 
+**The problem comes first.** The routes are tools, not rules. If the request is large, stuck, or arrives with a solution inside it, read [references/think.md](references/think.md) before you pick a route, and leave a route when the facts say so.
+
 ## Route
 
 | The person wants to | Mode | Do |
@@ -16,6 +18,7 @@ This file is a catalog. Load only what the route below names. Never read all twe
 | design or build something new | **Design** | copy the workspace, run stages 01 to 07 |
 | judge or fix something that exists | **Review** | [references/review.md](references/review.md) |
 | hunt for an unreported fault in a codebase | **Find** | [references/find.md](references/find.md) |
+| grasp a whole project, 5 or 300 modules, and its gaps | **Survey** | [references/whole-project.md](references/whole-project.md) |
 | understand an idea | **Teach** | [references/teach.md](references/teach.md), then one principle file |
 | run, migrate, repair, restore or rescue a live system | **Operate** | [references/operate.md](references/operate.md) |
 | check a claim, a rule of thumb or someone's advice | **Challenge** | [references/claims.md](references/claims.md) |
@@ -38,7 +41,14 @@ This file is a catalog. Load only what the route below names. Never read all twe
 | events, queues, Kafka, change data capture | [P11 Streams](references/principles/11-streams.md) |
 | caches, search copies, source of truth, privacy | [P12 Whole](references/principles/12-whole.md) |
 
-The seven facts: [references/facts.md](references/facts.md). Sources and video timestamps: [references/sources.md](references/sources.md). See an idea happen: `python scripts/labs.py`.
+| Also | Read |
+|---|---|
+| a named product: Postgres, MySQL, Kafka, Redis, MongoDB, DynamoDB and more | [platforms](references/platforms/index.md) |
+| a known shape: outbox, saga, lease, cache, cells | [patterns](references/patterns.md) |
+| how it went wrong for others | [incidents](references/incidents.md) |
+| real settings of a live database, read only | `python scripts/db_check.py postgres://...` |
+
+The seven facts: [references/facts.md](references/facts.md). Sources and video timestamps: [references/sources.md](references/sources.md). Labs: `python scripts/labs.py`.
 
 ## Design mode
 
@@ -47,7 +57,7 @@ The seven facts: [references/facts.md](references/facts.md). Sources and video t
 3. Stop at every human check. The person reads and edits each output before the next stage starts.
 4. After each stage run `python _scripts/check_design.py`. Fix what it reports before asking for the check.
 
-If the whole question fits in one decision, use Decide mode. A workspace for a small choice is waste.
+One decision only? Use Decide mode.
 
 ## Decision format
 
@@ -66,7 +76,6 @@ Used in every mode:
 
 - **Numbers first.** No target or load number means no architecture. Estimate, label it as an estimate, and move on.
 - **Start with one machine and a standby.** Every added part must name the number or rule that one machine cannot meet.
-- **Every choice gives something up.** If "Gives up" is empty, the choice is not understood yet.
-- **Check current facts.** Product limits, prices, versions and default isolation levels change. Look them up in the vendor's own documentation; do not trust memory.
-- **Say what is not known.** Mark assumptions with `ASSUMED:` so the person can correct them.
+- **Check current facts** in the vendor's own documentation. Limits, prices and defaults change.
+- **Say what is not known.** Mark it `ASSUMED:`.
 - **Never run failure drills on live systems** without the person's clear approval for that system and that time.

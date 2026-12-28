@@ -16,6 +16,9 @@ Every command gets the port to connect to in $PORT (host 127.0.0.1). For each tr
   lost    deliver the message, kill A before it hears the reply, then run A again
   cut     break A's connection once, before the message arrives, and let A cope
 
+  inside  stop the database inside one call: before each row that A's statement changes, also
+          within stored functions. Needs --db postgres://user:pw@127.0.0.1:5432/name or mysql://
+
 --b CMD          the other worker (default: the same as A). --c CMD adds a third, run after B.
 --service CMD    test a running server, in any language. It gets $PORT for its database and must
                  listen on $APP_PORT. A, B and observe then call it, for example with curl. The
@@ -35,6 +38,7 @@ cross, whether each worker succeeded and what it printed (--ignore-output leaves
   --block 2                seconds before a worker counts as waiting for the other
   --show page.html         a page that plays each failure step by step, with the real messages
   --write-test test.sh     a script that repeats these failures: it fails now and passes once fixed
+  --tls                    let a Postgres client use encryption (the replay is then unreadable)
   --json                   machine-readable result
 
 Before testing, it checks that each worker succeeds alone and that the same run gives the same
@@ -43,7 +47,7 @@ outcome twice. Each lead is tried again and marked steady or not.
 Exit code 0: no leads. 1: leads. 2: nothing could be tested.
 
 Use a local, throwaway server only: setup runs before every single try, so an address that is not
-on this machine is refused. It cannot stop inside one database call. Needs Linux, macOS or WSL.
+on this machine is refused. Needs Linux, macOS or WSL.
 A lead still needs the kill questions in find.md.
 """
 import argparse, itertools, json, os, re, shlex, signal, socket, subprocess, sys, threading, time
@@ -53,10 +57,11 @@ import replay
 class Refused(Exception): pass
 
 class Wire:
+    tls = False       # Postgres clients that ask for encryption are told there is none, so replays can be read
     """A relay that counts trips and calls at(k, stage) before delivery and before the reply."""
-    def __init__(self, target, at, armed=True, tell=None):
+    def __init__(self, target, at, armed=True, tell=None, met=None):
         self.target, self.at, self.armed, self.trips = target, at, armed, 0
-        self.lock, self.socks, self.tell = threading.Lock(), [], tell or (lambda kind, data: None)
+        self.lock, self.socks, self.tell, self.met = threading.Lock(), [], tell or (lambda kind, data: None), met
         self.srv = socket.create_server(("127.0.0.1", 0)); self.port = self.srv.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
     def _accept(self):
@@ -66,6 +71,7 @@ class Wire:
             try: s = socket.create_connection(self.target)
             except OSError: c.close(); continue
             for x in (c, s): x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if self.met: self.met(s.getsockname()[1])
             self.socks += [c, s]; st = {"asking": False, "trip": -1}
             threading.Thread(target=self._up, args=(c, s, st), daemon=True).start()
             threading.Thread(target=self._down, args=(s, c, st), daemon=True).start()
@@ -74,6 +80,7 @@ class Wire:
             while True:
                 data = c.recv(65536)
                 if not data: break
+                if not self.tls and len(data) == 8 and data[4:] in (b"\x04\xd2\x16\x2f", b"\x04\xd2\x16\x30"): c.sendall(b"N"); continue
                 if not st["asking"]:
                     with self.lock:
                         k = self.trips if self.armed else -1; self.trips += self.armed
@@ -127,7 +134,10 @@ class Runner:
         self.o, (h, _, p) = o, o.to.rpartition(":"); h = (h or "127.0.0.1").strip("[]")
         if not (p.isdigit() and all(a[4][0] in ("::1",) or a[4][0].startswith("127.") for a in self._where(h, p))):
             raise Refused(f"{o.to} is not a server on this machine. setup wipes data before every try, so use a local, throwaway one.")
-        self.target = (h, int(p)); self.relay = Wire(self.target, lambda k, s: True); self.app = None
+        self.target = (h, int(p))
+        try: socket.create_connection(self.target, 5).close()
+        except OSError as e: raise Refused(f"Nothing is listening on {o.to}: {e}. Start the server first.")
+        self.relay = Wire(self.target, lambda k, s: True); self.app = None
     def _where(self, h, p):
         try: return socket.getaddrinfo(h, int(p), type=socket.SOCK_STREAM)
         except OSError as e: raise Refused(f"Cannot find {h}: {e}")
@@ -156,9 +166,12 @@ class Runner:
         o = {"state": self.clean(self.run(self.o.observe, True)[1])}
         if not self.o.ignore_output: o.update({k: [v[0], self.clean(v[1])] for k, v in who.items()})
         return json.dumps(o, sort_keys=True, ensure_ascii=False)
+    def finish_with(self, x):
+        try: x.remove(); x.s.close()
+        except (RuntimeError, OSError): pass
     def crew(self): return {"A": self.o.a, "B": self.o.b, **({"C": self.o.c} if self.o.c else {})}
     def normal(self, mode):
-        good, crew = {}, self.crew(); both = mode in ("pause", "cross")
+        good, crew = {}, self.crew(); both = mode in ("pause", "cross", "inside")
         for cmd in dict.fromkeys(crew.values() if both else [self.o.a]): self.fresh(); self.serve(self.relay.port); self.run(cmd, True)
         orders = list(itertools.permutations(crew)) if both else [("A",)]
         for order in orders + orders[:1]:
@@ -172,6 +185,25 @@ class Runner:
             say = lambda a, st: json.dumps({"A": [a, ""], "state": st}, sort_keys=True, ensure_ascii=False)
             return {say("ok", clean): "it coped", say("failed", start): "it failed and nothing changed", say("failed", clean): "it failed after doing everything"}
         self.stop(); return good
+    def inside(self, k, story, note, begin, box, extra):
+        """Like pause, but the database holds A in the middle of a statement."""
+        import inside; o, late = self.o, False
+        try: db = inside.connect(o.db, dict(os.environ)); tables = db.install()
+        except RuntimeError as e: raise Refused(str(e))
+        if not tables: self.finish_with(db); raise Refused("No table could be watched. Check the database name in --db, and that the user owns the tables.")
+        w = Wire(self.target, lambda k, s: True, armed=not o.service, tell=lambda kind, d: note("app" if o.service else "A", kind, replay.plain(d)), met=db.mark)
+        try:
+            db.stop_at(k); self.serve(w.port); w.armed = True; a = box["A"] = begin("A", o.a, None if o.service else w.port)
+            while not (at := db.waiting()) and not a.wait(.01): pass
+            if not at: return False, None, False
+            note("tool", "pause", f"The database stops inside this call, before it changes {at[0].replace('/', ', ')}", at[1][:200])
+            box["B"] = begin("B", o.b); late = not box["B"].wait(o.block)
+            if o.c: box["C"] = begin("C", o.c); late |= not box["C"].wait(o.block)
+            note("tool", "go", "The database goes on" + (", because the other has to wait for it" if late else "")); db.go(k)
+            got = {n: box[n].result() for n in "ABC" if n in box}; [t.join(1) for n, t in list(box.items()) if n.startswith("tail")]
+            self.finish_with(db); return True, self.outcome(**got), late
+        except RuntimeError as e: raise Refused(str(e))
+        finally: self.finish_with(db); w.close(); self.stop(); [x.close() for x in extra]
     def one(self, mode, k, story=None):
         """Returns (was the gap reached, outcome, did someone wait)."""
         o = self.o; self.fresh(); hit, ready, moved = threading.Event(), threading.Event(), threading.Event(); box = {"late": False}
@@ -214,6 +246,7 @@ class Runner:
             for n in "BC":
                 if box.get("tail" + n) and box[n].wait(0): box["tail" + n].join(1)
             note("tool", "go", f"{what} goes on" + (", because the other has to wait for it" if mode == "pause" and box["late"] else "")); moved.set(); return True
+        if mode == "inside": return self.inside(k, story, note, begin, box, extra)
         if mode == "cross":
             box["held"], go = threading.Event(), threading.Event()
             def at_b(n, stage):
@@ -262,8 +295,8 @@ class Runner:
             while k < o.max and attempt(k): k += 1
         r["cut"] = only is None and r["tried"] >= o.max; return r
 
-SAYS = {"pause": "others let in", "cross": "both stopped halfway", "kill": "killed before delivery, then run again", "lost": "killed before the reply, then run again", "cut": "connection broken once"}
-TITLE = {"pause": "Another worker gets in while the first is paused", "cross": "Two workers stop halfway, then both go on", "kill": "Killed before the message arrives, then run again", "lost": "The work was done, the reply was lost, so it ran again", "cut": "The connection broke once, halfway"}
+SAYS = {"pause": "others let in", "cross": "both stopped halfway", "kill": "killed before delivery, then run again", "lost": "killed before the reply, then run again", "cut": "connection broken once", "inside": "database stopped inside a call"}
+TITLE = {"pause": "Another worker gets in while the first is paused", "cross": "Two workers stop halfway, then both go on", "kill": "Killed before the message arrives, then run again", "lost": "The work was done, the reply was lost, so it ran again", "cut": "The connection broke once, halfway", "inside": "Another worker gets in while the database is inside one call"}
 def text(r):
     L = [f"{r['mode']} ({SAYS[r['mode']]}): {r['tried']} gaps tried, {len(r['leads'])} gave a bad outcome" + (f", someone had to wait {r['waited']} times" if r["waited"] else "") + (" (stopped at --max)" if r["cut"] else "")]
     L += [f"  normal  {n}: {k}" for k, n in r["normal"].items()]; by = {}
@@ -280,31 +313,33 @@ def write_test(o, jobs, res):
     cmds = {t: e for t, e, _ in jobs}; L = ["#!/usr/bin/env bash", "# Repeats failures found by wire_test.py. Fails while the bug is there, passes once it is fixed.", "# Needs the same throwaway server on " + o.to, "failed=0"]
     for r in res:
         if not r["leads"]: continue
-        full = {**{n: getattr(o, n) for n in ("to", "setup", "observe", "c", "service", "recover", "good", "hide")}, **cmds[r["pair"]]}
-        args = " ".join(f"--{n} {shlex.quote(v)}" for n, v in full.items() if v) + f" --block {o.block:g} --limit {o.limit:g}" + (" --ignore-output" if o.ignore_output else "")
+        full = {**{n: getattr(o, n) for n in ("to", "setup", "observe", "c", "service", "recover", "good", "hide", "db")}, **cmds[r["pair"]]}
+        args = " ".join(f"--{n} {shlex.quote(v)}" for n, v in full.items() if v) + f" --block {o.block:g} --limit {o.limit:g}" + (" --ignore-output" if o.ignore_output else "") + (" --tls" if o.tls else "")
         L.append(f'python3 "${{WIRE_TEST:-wire_test.py}}" --mode {r["mode"]} {args} || failed=1')
     with open(o.write_test, "w") as f: f.write("\n".join(L + ["exit $failed", ""]))
     os.chmod(o.write_test, 0o755)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a = p.add_argument
-    for n in ("plan", "to", "setup", "a", "b", "c", "observe", "service", "recover", "only", "good", "hide", "show", "write-test"): a("--" + n)
-    a("--mode", default="pause,kill,lost"); a("--json", action="store_true"); a("--ignore-output", action="store_true")
+    for n in ("plan", "to", "setup", "a", "b", "c", "observe", "service", "recover", "only", "good", "hide", "db", "show", "write-test"): a("--" + n)
+    a("--mode", default="pause,kill,lost"); a("--json", action="store_true"); a("--ignore-output", action="store_true"); a("--tls", action="store_true")
     a("--block", type=float, default=2); a("--limit", type=float, default=60); a("--max", type=int, default=200)
-    o = p.parse_args(); jobs = []
+    o = p.parse_args(); jobs = []; Wire.tls = o.tls
     try:
         if o.plan:
             plan = json.load(open(o.plan)); acts = plan.pop("actions"); p.set_defaults(**{k.replace("-", "_"): v for k, v in plan.items()}); o = p.parse_args()
-            for x, y in itertools.product(acts, repeat=2): jobs.append((f"{x} + {y}", dict(a=acts[x], b=acts[y]), [m for m in o.mode.split(",") if m in ("pause", "cross") or x == y]))
+            for x, y in itertools.product(acts, repeat=2): jobs.append((f"{x} + {y}", dict(a=acts[x], b=acts[y]), [m for m in o.mode.split(",") if m in ("pause", "cross", "inside") or x == y]))
         else: jobs.append(("", dict(a=o.a, b=o.b or o.a), o.mode.split(",")))
         missing = [n for n in ("to", "setup", "observe") if not getattr(o, n)] + ([] if o.plan or o.a else ["a"])
         if missing: raise Refused("Missing: " + ", ".join("--" + m for m in missing))
         unknown = {m for _, _, ms in jobs for m in ms} - set(SAYS)
         if unknown: raise Refused(f"Unknown mode: {', '.join(unknown)}")
+        if any("inside" in ms for _, _, ms in jobs) and not o.db: raise Refused("--mode inside needs --db postgres://... or mysql://...")
         if o.service and "cross" in o.mode: raise Refused("cross does not work with --service yet. Use pause.")
         res = []
         for title, extra, modes in jobs:
             only = None
+            if o.only and ":" not in o.only: raise Refused("--only takes a mode and a number, such as pause:4. For a whole mode use --mode pause.")
             if o.only: m, _, k = o.only.partition(":"); modes = [m]; only = tuple(map(int, k.split(","))) if "," in k else int(k)
             R = Runner(argparse.Namespace(**{**vars(o), **extra}))
             for m in modes:

@@ -61,6 +61,24 @@ Programs change shared data by talking to a server: Postgres, MySQL, Redis, a me
 | What if the connection breaks once? | `cut`: break it, let the program cope | Report the error, or retry safely |
 | What if it worked but we never heard? | `lost`: deliver, drop the reply, run it again | An idempotency key |
 
+## Map a whole project first
+
+```
+pip install -r scripts/requirements.txt
+python3 scripts/survey.py map path/to/project
+python3 scripts/survey.py next path/to/project
+```
+
+It parses the code with tree-sitter (Java, Kotlin, Scala, C#, Go, Python, JavaScript, TypeScript, Ruby, PHP, Rust, C, C++, MyBatis and SQL files), follows calls from each request, message or timer to the data it changes, and writes a small library of pages: one per module, one per table, key or queue, and a ledger of collisions to test. Mark what you tested; the next run keeps it and reads only what changed.
+
+| Project | Modules | Files read | Time |
+|---|---|---|---|
+| Apache DolphinScheduler | 118 | 2,674 | 6 s |
+| Apache Airflow | 165 | 5,442 | about 30 s |
+| Apache ShardingSphere | 254 | 5,266 | 11 s |
+
+(Two processor cores. Only modules with code that it can parse are counted.) A row is a question, not a verdict, and `COVERAGE.md` lists what it could not see. Read that page first.
+
 ## Test a running app, and every pair of actions
 
 `--service "node server.js"` starts your real server and overlaps two requests inside it. It also shows races in the server's own memory, such as a coupon used twice. Try [examples/webapp](examples/webapp).
@@ -69,7 +87,19 @@ Programs change shared data by talking to a server: Postgres, MySQL, Redis, a me
 
 `examples/languages/try_all.sh` runs the same bug in JavaScript, Go, Rust, Java, Ruby, PHP and Bash.
 
-For Python there is also `scripts/gap_test.py`. It works line by line, or with `fine=True` inside a line, so it can see races in memory. It covers threads, asyncio, a third worker and killed processes, and `show(...)` writes the same replay page.
+**Did you forget an action?** `scripts/discover.py --plan actions.json --run "npm test" --src src/` watches real traffic, reads the source, and lists every write that no planned action makes.
+
+## Look inside one call, and inside memory
+
+- **One database call.** `--mode inside --db postgres://...` stops Postgres or MySQL in the middle of a stored function or a long statement. In [examples/inside](examples/inside), `pause` tries 5 gaps and finds nothing; `inside` tries 4, and all 4 sell an item without counting it.
+- **Memory.** `scripts/mem_test.py` stops JavaScript and TypeScript at each `await`, Java, Go and Ruby at each line, and C, C++ and Rust at each access to memory. `examples/memory/try_all.sh` shows a bug and its fix in all seven.
+- **Python** has its own: `scripts/gap_test.py`, line by line, or inside a line with `fine=True`. It covers threads, asyncio, a third worker and killed processes.
+
+All of them write the same replay page.
+
+## Check the settings
+
+`python3 scripts/db_check.py postgres://...` (or `mysql://`, `redis://`, `kafka:server.properties`) asks a database about known traps: keys that run out of numbers, foreign keys too narrow for their target, replication slots that nobody reads, broken indexes, commits that are not on disk. Several rules come from public failure reports. It only reads settings and catalogs.
 
 ## Two real bugs, before and after
 
@@ -119,10 +149,12 @@ For the Claude app, zip the folder and upload it as a skill, if your plan allows
 
 | You want to | Try asking |
 |---|---|
+| Grasp a big project | "Map this project and show me where two actions can collide" |
 | Hunt for timing bugs | "Find a race condition in this project and prove it" |
 | Design something new | "Design an order system for 500 writes a second" |
 | Review what you have | "Why did we lose data in this failover?" |
 | Run a live system | "Plan this migration, with a way back for each step" |
+| Pick or doubt a product | "What can Redis lose in a failover?" |
 | Check popular advice | "Is it true that a lock with an expiry is safe?" |
 | Learn or teach | "Teach me write skew with an example" |
 
@@ -130,9 +162,10 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 
 ## Limits, so you can trust the rest
 
-- **You list the actions.** The plan mode tries every pair, but it cannot know about an action you left out.
-- **Not visible:** a race inside one database call, or machines whose clocks disagree. No lead does not mean no bug.
-- **Memory races between two waits** need the language's own tool, such as Go's race detector, Loom for Rust or jcstress for Java. For Python, `gap_test.py` is included.
+- **An action nobody can see.** `survey.py` and `discover.py` find most writes you forgot. A write in another repository, in a trigger, or built at run time and never run stays hidden.
+- **The map sees shapes.** On a made-up project of 210 modules it found all 115 planted faults and accused none of 95 safe look-alikes, but the same author wrote both. On four real projects, a fault that was already known was in the ledger each time, in the first fifth of the rows. Two of those rows stay after the fix: only a test sees behaviour.
+- **Memory tests go step by step.** Faults that need a processor to reorder memory still need Go's race detector, ThreadSanitizer, Loom or jcstress.
+- **Not visible:** machines whose clocks disagree. No lead does not mean no bug.
 - **It refuses what it cannot judge:** a program that fails alone, an outcome that changes by itself, or a server on another machine.
 - **A lead is not a verdict.** Someone still has to say who is hurt.
 - **How well does it find bugs by itself?** We tested it blind, with answers and scoring rules fixed beforehand. The same AI hunted for known bugs with and without the skill, one run each:
@@ -150,8 +183,9 @@ Every finding must survive a list of questions that try to dismiss it, and it is
 
 ```
 SKILL.md                 the catalog: which file to open for which task
-scripts/                 wire tester, gap tester, replay page, eight small labs, self-checks
-references/              seven facts, twelve principles, one guide per task
+scripts/                 project map, wire, memory and Python testers, settings check, replay page, labs
+references/              seven facts, twelve principles, one guide per task,
+                         11 product pages, 22 patterns, 14 real failures
 examples/  tests/        bugs you can run, and tests for the tools
 assets/workspace/        a blank seven-stage design workspace
 action.yml               the reusable GitHub check

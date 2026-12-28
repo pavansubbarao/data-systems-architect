@@ -18,10 +18,11 @@ for f, n in words.items():
 seen = {}
 for p in md:
     if rel(p).startswith("assets/"): continue
-    for line in open(p, encoding="utf-8"):
+    lines = open(p, encoding="utf-8").read().splitlines()
+    for line in (l for l, nxt in zip(lines, lines[1:] + [""]) if not nxt.startswith("|---")):
         s = line.strip("-*| \n")
         if len(s.split()) > 11 and "](" not in s: seen.setdefault(s, set()).add(rel(p))
 bad += [f"stored twice ({', '.join(sorted(v))}): {k[:70]}" for k, v in seen.items() if len(v) > 1]
-modes = [f for f in ("review", "find", "testers", "operate", "claims", "teach") if f"references/{f}.md" in words]
+modes = [f for f in ("think", "whole-project", "review", "find", "testers", "operate", "claims", "teach") if f"references/{f}.md" in words]
 print(f"catalog {words['SKILL.md']} words; per mode: " + ", ".join(f"{m} {words[f'references/{m}.md']}" for m in modes))
 print("walk test passed" if not bad else "\n".join(bad)); sys.exit(bool(bad))

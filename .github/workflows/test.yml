@@ -4,12 +4,24 @@ permissions: {contents: read}
 jobs:
   test:
     runs-on: ubuntu-latest
-    services: {redis: {image: "redis:7", ports: ["6379:6379"]}}
+    services:
+      redis: {image: "redis:7", ports: ["6379:6379"]}
+      postgres: {image: "postgres:17", ports: ["5432:5432"], env: {POSTGRES_PASSWORD: pw}, options: "--health-cmd pg_isready --health-interval 5s --health-retries 10"}
+    env: {PGPASSWORD: pw, TEST_POSTGRES: "postgres://postgres:pw@127.0.0.1:5432/postgres"}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -qy redis-tools && python3 -m pip install --break-system-packages -q pytest
+      - {uses: actions/setup-node@v4, with: {node-version: 22}}
+      - {uses: actions/setup-python@v5, with: {python-version: "3.12"}}
+      - run: sudo apt-get update -q && sudo apt-get install -qy redis-tools postgresql-client clang llvm && python3 -m pip install -q pytest -r scripts/requirements.txt
       - run: python3 -m pytest -q
       - run: examples/languages/try_all.sh
+      - run: examples/memory/try_all.sh
+      - name: Inside one database call
+        run: |
+          try() { python3 scripts/wire_test.py --to 127.0.0.1:5432 --db "$TEST_POSTGRES" --setup 'psql -qh 127.0.0.1 -p $PORT -U postgres -f examples/inside/shop.sql' --a "psql -qh 127.0.0.1 -p \$PORT -U postgres -o /dev/null -Atc 'select sell_$1()'" --observe "psql -h 127.0.0.1 -p \$PORT -U postgres -Atc 'select stock from shop'" --mode "$2"; }
+          try unsafe pause
+          try unsafe inside && exit 1 || [ $? = 1 ]
+          try safe inside
       - name: The reusable check passes on safe code
         uses: ./
         with:

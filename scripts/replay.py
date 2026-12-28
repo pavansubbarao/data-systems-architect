@@ -36,7 +36,15 @@ $('play').onclick=()=>{if(timer)stop();else{if(at>=S[k].steps.length)at=0;timer=
 
 def plain(data, limit=220):
     """Readable text from a network message. Passwords are left out."""
-    if data[:2] == b"p\0" or re.match(rb"(?i)(\*\d+\r\n\$\d+\r\n)?(auth|hello)\b", data): return "(sign-in message, not shown)"
+    if data[:2] == b"p\0" or b"mysql_native_password" in data or b"caching_sha2" in data or (data[:1] == b"R" and data[:9][5:9] != b"\0\0\0\0" and len(data) > 8) or re.match(rb"(?i)(\*\d+\r\n\$\d+\r\n)?(auth|hello)\b", data): return "(sign-in message, not shown)"
+    if len(data) > 5 and data[:1] in b"QPBDESC" and int.from_bytes(data[1:5], "big") <= len(data):           # Postgres: show the SQL only
+        out, i = [], 0
+        while i + 5 <= len(data):
+            t, n = data[i:i+1], int.from_bytes(data[i+1:i+5], "big"); body = data[i+5:i+1+n]
+            if t == b"Q": out.append(body.rstrip(b"\0"))
+            if t == b"P" and body.count(b"\0") > 1: out.append(body.split(b"\0")[1])
+            i += 1 + max(4, n)
+        if out: data = b"; ".join(out)
     text = data.decode("utf-8", "replace")
     parts = re.findall(r"[^\x00-\x1f\x7f\ufffd]{2,}|[^\x00-\x1f\x7f\ufffd](?=\r?\n)", text) if re.search(r"[\x00-\x08]", text) else [x for x in re.split(r"[\r\n]+", text) if x.strip()]
     out = " · ".join(re.sub(r"\s+", " ", p).strip() for p in parts) or f"({len(data)} bytes)"
