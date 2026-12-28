@@ -164,3 +164,7 @@ It follows ICM: folders and short files do the routing, so an assistant loads on
 The principles are original explanations of widely known ideas. They were shaped by *Designing Data-Intensive Applications* (Martin Kleppmann, and Chris Riccomini for the second edition) and by the chapter list of Ben Dicken's stream series on it. None of them is affiliated with this project. All sources: [references/sources.md](references/sources.md).
 
 Built with Claude.
+
+## Licence
+
+[MIT](LICENSE). Use it at work, change it, ship it.
