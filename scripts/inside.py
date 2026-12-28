@@ -42,7 +42,7 @@ class Postgres:
 create function gap_test.stop() returns trigger language plpgsql as $f$
 declare n int; old_name text := current_setting('application_name');
 begin
-  if exists(select 1 from pg_locks where locktype='advisory' and classid=771001 and objid=inet_client_port() and granted) then
+  if exists(select 1 from pg_locks where locktype='advisory' and classid=771001 and objid=pg_backend_pid() and granted) then
     n := coalesce(nullif(current_setting('gap_test.n', true), ''), '0')::int; perform set_config('gap_test.n', (n+1)::text, false);
     if exists(select 1 from pg_locks where locktype='advisory' and classid=771002 and objid=n and granted and mode='ExclusiveLock')
        and not exists(select 1 from pg_locks where locktype='advisory' and classid=771002 and not granted) then
@@ -64,7 +64,7 @@ do $d$ declare r record; begin
     def remove(self): self.s.ask("select pg_advisory_unlock_all(); set client_min_messages=error; drop schema if exists gap_test cascade")
     def stop_at(self, k): self.s.ask(f"select pg_advisory_lock(771002,{k})")
     def go(self, k): self.s.ask(f"select pg_advisory_unlock(771002,{k})")
-    def mark(self, port): self.s.ask(f"select pg_advisory_lock(771001,{port})")
+    def mark(self, session): self.s.ask(f"select pg_advisory_lock(771001,{session})")
     def waiting(self):
         r = self.s.ask("select a.application_name, regexp_replace(left(a.query,300),'\\s+',' ','g') from pg_locks l join pg_stat_activity a on a.pid=l.pid where l.locktype='advisory' and l.classid=771002 and not l.granted limit 1")
         return tuple(r[0]) if r else None
@@ -83,7 +83,7 @@ class MySQL:
         return len(self.t)
     def _trigger(self, i, t, op):
         body = (f"create trigger gap_{i}_{op} before {op} on `{t}` for each row begin "
-                "if is_used_lock(concat('gap_who_', (select substring_index(host,':',-1) from information_schema.processlist where id=connection_id()))) is not null then "
+                "if is_used_lock(concat('gap_who_', connection_id())) is not null then "
                 "set @gap_n = coalesce(@gap_n, -1) + 1; if is_used_lock(concat('gap_at_', @gap_n)) is not null and is_free_lock('gap_busy') then "
                 "do get_lock('gap_busy', 0); do get_lock(concat('gap_at_', @gap_n), 3600); do release_lock(concat('gap_at_', @gap_n)); do release_lock('gap_busy'); end if; end if; end")
         self.s.ask(f"delimiter //\n{body}//\ndelimiter ;", raw=True)
@@ -92,7 +92,7 @@ class MySQL:
         for r in self.s.ask(f"select trigger_name from information_schema.triggers where trigger_schema='{self.db}' and trigger_name like 'gap\\_%'"): self.s.ask(f"drop trigger `{r[0]}`")
     def stop_at(self, k): self.s.ask(f"do get_lock('gap_at_{k}', 0)")
     def go(self, k): self.s.ask(f"do release_lock('gap_at_{k}')")
-    def mark(self, port): self.s.ask(f"do get_lock('gap_who_{port}', 0)")
+    def mark(self, session): self.s.ask(f"do get_lock('gap_who_{session}', 0)")
     def waiting(self):
         r = self.s.ask("select state, replace(left(info,300),'\\n',' ') from information_schema.processlist where state='User lock' and info is not null limit 1")
         return ("one row", r[0][1]) if r else None

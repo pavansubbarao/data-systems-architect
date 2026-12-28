@@ -71,8 +71,7 @@ class Wire:
             try: s = socket.create_connection(self.target)
             except OSError: c.close(); continue
             for x in (c, s): x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            if self.met: self.met(s.getsockname()[1])
-            self.socks += [c, s]; st = {"asking": False, "trip": -1}
+            self.socks += [c, s]; st = {"asking": False, "trip": -1, "hello": b"" if self.met else None}
             threading.Thread(target=self._up, args=(c, s, st), daemon=True).start()
             threading.Thread(target=self._down, args=(s, c, st), daemon=True).start()
     def _up(self, c, s, st):
@@ -98,6 +97,10 @@ class Wire:
                 if st["asking"]:
                     st["asking"] = False
                     if st["trip"] >= 0 and not self.at(st["trip"], "after"): return
+                if st["hello"] is not None:                       # the server names its session while a client signs in; works through Docker too
+                    st["hello"] += data; n = session(st["hello"])
+                    if n: self.met(n)
+                    if n or len(st["hello"]) > 20000: st["hello"] = None
                 if self.armed: self.tell("hear", data)
                 c.sendall(data)
         except OSError: pass
@@ -109,6 +112,16 @@ class Wire:
         for x in [self.srv, *self.socks]:
             try: x.close()
             except OSError: pass
+
+def session(b):
+    """The number of a database session, from the first bytes that the server sends. 0: not there yet."""
+    if len(b) > 9 and b[3] == 0 and b[4] == 10 and (z := b.find(b"\0", 5)) > 0: return int.from_bytes(b[z+1:z+5], "little")       # MySQL greeting
+    i = b[:1] == b"N"
+    while i + 5 <= len(b):                                          # Postgres: letter, length, body
+        n = int.from_bytes(b[i+1:i+5], "big")
+        if b[i:i+1] == b"K" and i + 9 <= len(b): return int.from_bytes(b[i+5:i+9], "big")
+        i += 1 + n
+    return 0
 
 def kill(p):
     try: os.killpg(p.pid, signal.SIGKILL)
