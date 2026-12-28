@@ -1,6 +1,6 @@
 ---
 name: data-systems-architect
-description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions", or when learning data-intensive application concepts.
+description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, or when learning data-intensive application concepts.
 ---
 
 # Data Systems Architect

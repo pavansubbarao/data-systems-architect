@@ -2,9 +2,9 @@
 
 One job: find a real, unreported fault in an existing system and prove it. Expect most leads to die; that is the method working.
 
-What makes this mode different: **you do not judge timing by eye. You run the real code and let `scripts/gap_test.py` try every gap.** Reading picks what to run; running decides.
+What makes this mode different: **you do not judge timing by eye. You run the real code and let a tester try every gap.** Reading picks what to run; running decides.
 
-Budget: this file, the header of `gap_test.py`, one principle file per lead.
+Budget: this file, testers.md, one principle file per lead.
 
 ## 1. Pick ground worth searching
 - Prefer code where two processes write the same row: queues, schedulers, payments, stock, leases, sync.
@@ -18,22 +18,9 @@ Make one table before reading for bugs. One row per stored state or shared objec
 
 Every pair of actors on one row is a test to run, **including an actor paired with itself**, and every actor is also a kill test. Do the boring pairs too: first use of a lazy connection looks harmless and was missed twice by reading.
 
-```python
-from gap_test import interleave, crash_retry, report
-report(interleave(setup, a, b, observe, trace=["project/file.py"]))   # b runs inside every gap of a
-report(crash_retry(setup, a, a, observe, trace=["project/file.py"]))  # a is killed in every gap, then redelivered
-```
+Run them with the testers in [testers.md](testers.md). It says which one fits: `wire_test.py` for a program in any language that talks to a server, `gap_test.py` for the inside of Python code.
 
-For asyncio code use `interleave_async`, and `cancel_async` for what a shutdown or timeout does to a task that is waiting. The file's header shows every option, with `ok=` for your own rule, `only=` to replay one gap, and `check()` for a test suite.
-
-- First run `python scripts/gap_test.py`. It checks itself on this machine.
-- Local, throwaway copy and database only. Never a live system.
-- `observe` returns what a user would notice: copies queued, money moved, errors raised, connections open, what was safely saved when the call returned.
-- Call the real functions. Fake only what is outside the project, and say what you faked.
-- In a kill test, the calling code around the function counts: add the ack as its own line.
-- Keep a ledger: pair, gaps tried, outcome. "0 gaps tried" is a failed test, not a pass. A pair you could not run is written as **not tested**, never as safe.
-
-It cannot see: races inside one line or one database call, three-way races, or code that is not Python. For those, hold one side still by hand (a held lock, an uncommitted transaction) and mark them as hand-tested.
+Keep a ledger: pair, gaps tried, outcome. "0 gaps tried" is a failed test, not a pass. A pair you could not run is written as **not tested**, never as safe.
 
 Use the seven shapes to choose which pairs go first:
 

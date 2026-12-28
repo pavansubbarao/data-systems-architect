@@ -1,0 +1,15 @@
+name: Gap test at the wire
+description: Pause and kill a program in any language at every trip it makes to its database, and check the result
+inputs:
+  to: {description: "Host and port of a throwaway server, such as 127.0.0.1:5432", required: true}
+  setup: {description: "Command that puts fresh data in place. Connect to port $PORT", required: true}
+  a: {description: "The action to test", required: true}
+  b: {description: "The action that runs in the gaps. Default: the same as a", default: ""}
+  observe: {description: "Command that prints the outcome in a stable form", required: true}
+  mode: {description: "pause, kill, lost, or several with commas", default: "pause"}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env: {TO: "${{ inputs.to }}", SETUP: "${{ inputs.setup }}", A: "${{ inputs.a }}", B: "${{ inputs.b }}", OBSERVE: "${{ inputs.observe }}", MODE: "${{ inputs.mode }}", TOOL: "${{ github.action_path }}/scripts/wire_test.py"}
+      run: python3 "$TOOL" --to "$TO" --setup "$SETUP" --a "$A" --b "${B:-$A}" --observe "$OBSERVE" --mode "$MODE"

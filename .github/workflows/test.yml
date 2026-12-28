@@ -1,0 +1,19 @@
+name: test
+on: [push, pull_request]
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services: {redis: {image: "redis:7", ports: ["6379:6379"]}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -qy redis-tools && python3 -m pip install --break-system-packages -q pytest
+      - run: python3 -m pytest -q
+      - run: examples/languages/try_all.sh
+      - name: The reusable check passes on safe code
+        uses: ./
+        with:
+          to: 127.0.0.1:6379
+          setup: redis-cli -p $PORT set stock 10
+          a: node examples/languages/sell_fixed.js
+          observe: redis-cli -p $PORT get stock
