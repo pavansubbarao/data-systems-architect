@@ -4,11 +4,19 @@ Use this when somebody has a branch, a diff or fresh code, and also when **you**
 
 ## Steps
 
-1. **Ask what is new.** `python scripts/before_merge.py PROJECT` compares the work with the main branch. `--base REF` picks another point. It changes nothing and needs no running program.
-2. **Read each question it adds.** Follow both code paths to the end, callers above included. Look for a unique rule, a lock higher up, or a second look at the row. If one covers it, say which line, and stop.
-3. **Prove it.** Run the real code with `scripts/wire_test.py` and the mode it names, on a throwaway database. See [testers.md](testers.md). Run it one after the other first: that must be right, or the test means nothing.
-4. **Fix the smallest thing**, then run both again. The question should be listed as closed and the test should pass.
-5. **Leave the test behind**, with `--write-test`.
+1. **Run it.** `python scripts/before_merge.py PROJECT` compares the work with the main branch. `--base REF` picks another point. It changes nothing and needs no running program.
+2. **Read the brief. This is the main step.** It names each changed function that saves data, who else saves the same thing, what protects it, and what to ask. Open every one, with its callers and what it calls. Answer each question with a file and a line, not from memory.
+3. **For each function, settle five things:**
+   - What was read before the save, and is it read again after any lock? Values passed in by a caller are old.
+   - Two at once: what does the second one see and do?
+   - Stopped halfway, then run again: what is left, and what is done twice?
+   - Which unique rule or condition in the database would stop a wrong result?
+   - Does another place save the same thing more carefully? Why not this one?
+4. **Look at the alerts** in the same way. A lock higher up, or a condition inside the update, may already cover it.
+5. **Prove what is left.** Run the real code with `scripts/wire_test.py` on a throwaway database. See [testers.md](testers.md). One after the other first: that must be right, or the test means nothing.
+6. **Fix the smallest thing**, run both again, and leave the test behind with `--write-test`.
+
+If the brief says that it cannot tell which table, find out: that is where the tool is blind and you are not.
 
 ## What to tell the person
 
@@ -16,10 +24,18 @@ One line on what a customer would see, the two places in the code, what was run 
 
 ## How far to trust it
 
-- On 134 real commits from six large projects it spoke on 7. Those 7 were not all examined, so no rate of true findings is claimed.
-- With two proven faults put back into a large real project it named both, and when they were fixed it said that they were closed.
-- **Silence is not safety.** It sees code that talks to stored data. It does not see rules kept in a dashboard, another repository or somebody's head. `survey.py` writes what it could not see in `COVERAGE.md`.
-- Expect 5 to 20 seconds on a few thousand files, and minutes on the largest. The second run is faster.
+Measured by undoing real fixes for races in open source projects, picked by title before any run:
+
+| 33 fixes, 5 projects it was not tuned on | Result |
+|---|---|
+| an alert fired | 3 |
+| the brief showed changed code from the fix | 22 |
+| neither the code nor an alert | 11 |
+
+- On 85 ordinary commits an alert fired on 1, and the brief was empty on 57.
+- **So no alert means almost nothing.** The brief puts the right code in front of a reader. The reader finds the fault. How often a reader does was not measured.
+- An empty brief on a change that you know saves data means the tool did not recognise it. Say so, and read the change yourself.
+- Expect 5 to 20 seconds on a few thousand files, and minutes on the largest.
 
 ## Every pull request
 

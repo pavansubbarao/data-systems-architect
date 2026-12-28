@@ -77,7 +77,9 @@ python3 scripts/before_merge.py path/to/project
    Prove it           wire_test.py --mode pause,kill
 ```
 
-It works out the design before and after your change and speaks **only about what you added**, or tells you what you closed. Nothing has to be running. On 134 real commits from six large projects it spoke on 7. A line is a question, not a verdict: the tester below gives the answer.
+Then it describes each changed function that saves data: who else saves the same thing, what protects it, and what to ask. Nothing has to be running.
+
+**How good is it?** We took 33 real fixes for races, in five projects it was not tuned on, and undid each one. The brief showed code from the fix in 22. A simple alert fired in only 3. So silence is not safety, and the brief is there to be read, by you or by your AI assistant. On 85 ordinary commits an alert fired once.
 
 ## Recover the design of a whole project
 

@@ -33,7 +33,7 @@ def project(tmp_path, monkeypatch):
     git(d, "init", "-q"); git(d, "add", "."); git(d, "commit", "-qm", "start"); return d
 
 
-def test_nothing_changed(project): assert ask(project) == (0, dict(base=ask(project)[1]["base"], added=[], closed=[]))
+def test_nothing_changed(project): assert ask(project) == (0, dict(base=ask(project)[1]["base"], added=[], closed=[], read=[]))
 
 
 def test_a_harmless_change_is_quiet(project):
@@ -51,3 +51,25 @@ def test_it_sees_the_lock_go_and_come_back(project):
 def test_old_trouble_is_left_alone(project):
     (project / "views.py").write_text(RISKY); git(project, "commit", "-qam", "risky")
     (project / "views.py").write_text("# a comment\n" + RISKY); assert ask(project)[1]["added"] == []
+
+
+def test_the_brief_names_the_function_and_who_else_saves(project):
+    (project / "views.py").write_text(SAFE + """
+def give_back(request, pk):
+    c = Coupon.objects.get(pk=pk)
+    c.left = c.left + 1
+    c.save()
+"""); r = ask(project)[1]["read"]
+    assert [b["function"] for b in r] == ["give_back"] and "coupon" in r[0]["saves"]
+    assert any(o["function"] == "redeem" and "takes a lock" in o["care"] for o in r[0]["others"]) and "Why?" in r[0]["ask"][0]
+
+
+def test_it_says_so_when_it_cannot_name_the_table(project):
+    (project / "other.py").write_text("def pay(self, n):\n    self.ledger_service_.update(n)\n"); r = ask(project)[1]["read"]
+    assert r and "cannot tell which table" in r[0]["saves"][0]
+
+
+def test_a_check_inside_the_update_is_not_careless():
+    sys.path.insert(0, str(TOOL.parent)); from survey import asks_in_the_update as f
+    assert f("App.objects.filter(pk=1).filter(is_active=False).update(is_active=True)")
+    assert not f("App.objects.filter(pk=1).update(is_active=True)")

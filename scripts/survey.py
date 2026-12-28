@@ -27,7 +27,7 @@ import argparse, collections, hashlib, json, os, re, signal, subprocess, sys, ti
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discover import REDIS, SQL, bare, finger, shape
-VERSION = 35
+VERSION = 36
 EXT = {".java": "java", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".tsx": "tsx", ".go": "go", ".rb": "ruby", ".php": "php", ".cs": "c_sharp", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".cxx": "cpp"}
 BLIND = {".ex", ".exs", ".erl", ".clj", ".swift", ".dart", ".pl", ".lua", ".fs", ".vb", ".groovy", ".hs", ".ml", ".vue", ".svelte", ".cbl", ".pls", ".pkb"}
 BUILD = re.compile(r"(^|/)(pom\.xml|package\.json|go\.mod|Cargo\.toml|build\.gradle(\.kts)?|pyproject\.toml|setup\.py|composer\.json|mix\.exs|[^/]+\.(csproj|gemspec))$")
@@ -255,6 +255,7 @@ def read_file(job):
             if v not in ("sql", "query", "qs", "queryset", "stmt", "q", "rows") and re.search(rf"\b{v}\b", rest) and not re.search(r"\b(find|get|fetch|first|select|reload|refresh)\w*\([\s\S]*\bif\b", rest) and re.search(r"save|update|create|delete|insert|[-+]=|destroy", rest) and not re.search(rf"\b(if|unless|elif|while|when|assert|switch|return\s+if|raise|throw|guard|exists?|match|case)\b[^\n]*\b{v}\b|\b{v}\b[^\n]*(\?|\bif\b|\bunless\b)|\b\w*(validate|check|ensure|assert|verify)\w*!?\(", rest, re.I): f["flags"].append("blindlock")
         if re.search(r"\b(\w+)\.(\w+)\s*[-+]=\s*[\w.(]|\b(\w+)\.(\w+)\s*=\s*\3\.\4\s*[-+]\s*\w|\.set(\w+)\(\s*\w+\.get\5\(\)\s*(?:[-+]|\.(?:add|subtract)\()", re.sub(r"\b(self|this|len|i|index|count|offset|total|result|logger)\.\w+\s*[-+]=[^\n]*|[-+]=\s*[\"'`f\[][^\n]*", "", body)): f["flags"].append("math")
         if marks_early(body): f["flags"].append("tooearly")
+        if asks_in_the_update(body): f["flags"].append("asks")
         if re.search(r"\bpipeline\(|\bmulti\(\)|\.multi\b", body): f["flags"].append("pipe")
         if re.search(r"\bif\b|\bwhen\b|\bunless\b|\bswitch\b|\bguard\b", body): f["flags"].append("if")
         f["flags"] = sorted(set(f["flags"]))
@@ -284,6 +285,14 @@ def mybatis(text, out):
 
 # ---- the whole project
 THE_WORK = r"\b\w*(?:apply|credit|charge|refund|transfer|deliver|fulfil|grant|activate|provision|send|publish|dispatch|enqueue|perform_async)\w*!?\s*\("
+
+
+def asks_in_the_update(body):
+    """filter(active=False).update(active=True): the database checks and changes in one step, so only one caller wins."""
+    for m in re.finditer(r"\.update(?:_all)?\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)", body):
+        for k in re.findall(r"(\w+)\s*[=:](?!=)", m[1]):
+            if re.search(r"(?:filter|exclude|where|\bQ)\s*\([^()]*(?:\([^()]*\)[^()]*)*\b" + re.escape(k) + r"(?:__\w+)?\s*[=:](?!=)", body[:m.start()]): return True
+    return False
 
 
 def marks_early(body):
@@ -442,6 +451,7 @@ class Project:
         if self.method(typ, name) and not all(m["empty"] for m in self.by[name] if m["cls"] == typ): return False
         if any(m["w"] or m["r"] for m in self.by.get(name, []) if m["cls"] == typ): return False
         n = name.lower(); fl = (["once"] if re.search(r"or_?create|upsert|ignore", n) else []) + (["relative"] if re.search(r"incr|decr", n) or re.search(r"\$inc|\bF\(|increment:|(\w+)\s*=\s*\1\s*[-+]", args) else []) + (["condition"] if re.search(r"\b(status|state|version|stock|balance)\b", args, re.I) and re.search(r"updatemany|updateone|findoneandupdate|update_all|update\b", n) and not re.search(r"\bdata\s*:", args.split("where")[0]) and re.search(r"\b(status|state|version|stock|balance)\b", re.split(r"\bdata\s*:", args)[0], re.I) else [])
+        if "asks" in x["flags"] and n.startswith("update"): fl.append("condition")
         (x["w"].append([n, t, "", fl, how]) if write else x["r"].append([t, bool(re.search(r"lock|forupdate", n + args, re.I)), how])); return True
     def method(self, c, name): return any(m["cls"] == c for m in self.by.get(name, ()))
     def resolve(self, x, recv, typ, name, isdb):
@@ -516,7 +526,7 @@ class Project:
                 f = self.fn[i]
                 if "tooearly" in f["flags"] and not tx and any(self.fn[j]["w"] for j in [i, *f["down"]]): self.find("marked done before it is done", s, f"{label(f)} saves the proof that it handled this, and does the work afterwards; if the work fails, the retry sees the proof and stops", ("", "", f["line"], f), "F3", "P08", "kill", 5)
                 if "blindlock" in f["flags"] and via is not None and any("if" in self.fn[j]["flags"] for j in seen if j != i) and any(self.fn[j]["w"] for j in [i, *f["down"]]): self.find("locks, but never looks again", s, f"{label(f)} takes the lock and goes on without checking the state again; a second caller that waited does it all twice", ("", "", f["line"], f), "F5", "P07", "pause", 4)
-            if db and msg and not any("outbox" in a["thing"] for a in db): self.find("two stores, one after the other", s, f"writes {names(db)}, then sends {msg[0][1]}", msg[0], "F3", "P11", "kill", 4)
+            if db and msg and not any("outbox" in a["thing"] for a in db): self.find("two stores, one after the other", s, f"writes {names(db)}, then sends {msg[0][1]}", msg[0], "F3", "P11", "kill", 1 if re.search(r"event_?bus|event_?publisher|in_?memory", msg[0][1], re.I) else 4)
             if db and ext: z = next((z for z in ext if z[4]), None); self.find("outside call inside a transaction" if z else "outside call and a stored change", s, f"writes {names(db)}, and calls {(z or ext[0])[1]}", z or ext[0], "F3", "P08", "lost", 4 if z else 3)
             if s["entry"] and s["entry"][0] == "message" and any(a["verb"].startswith(("insert", "create", "save", "add")) and not a["flags"] & {"once"} for a in db): a = next(a for a in db if a["verb"].startswith(("insert", "create", "save", "add"))); self.find("a message can arrive twice", s, f"adds to {a['thing']} with no sign of a check for repeats", (0, 0, a["f"]["line"], a["f"]), "F3", "P11", "lost", 4)
         self.W, self.R = W, R; pairs = {}; self.copies()
@@ -588,6 +598,7 @@ class Project:
         if "math" in a["f"]["flags"] and a["rmw"]: s += 2; why.append("works out the new number in memory and saves it over whatever is there")
         held = [i for i in route(a)[:-1] if self.fn[i]["flags"] & {"lock"}]
         if held and a["rmw"]: s -= 2; why.append(f"but {label(self.fn[held[-1]])} above it takes a lock: does that lock cover this row?")
+        if a["verb"].startswith(("insert", "create")) and b["verb"].startswith(("insert", "create")) and re.search(r"(histor(y|ies)|_logs?|audits?|activities)$", thing): s = min(s, 1)      # a diary only grows
         if a["kinds"] <= {"program"}: s -= 2
         if a["f"]["path"].find("migrat") >= 0 and not a["f"].get("sqlfn"): s -= 4
         return dict(kind="pair", thing=thing, a=a, b=b, score=s, why=why)
