@@ -49,3 +49,7 @@ def test_forgotten_copy(tmp_path):
 def test_journey_states_and_shard_key(tmp_path):
     p = project(tmp_path, '@app.post("/ship")\ndef ship(c, id):\n    save(c, id)\ndef save(c, id):\n    c.execute("update orders set status=\'sent\' where id=%s and status=\'paid\'", id)\n    c.execute("insert into log(order_id, customer_id) values(1, 2)")\n'); survey(p); m = p / ".data-brain" / "_map"
     t = (m / "journeys" / "ship.md").read_text(); assert t.index("save") < t.index("update orders") < t.index("insert into log"); assert "| 'sent' | = 'paid' | save |" in (m / "states.md").read_text(); assert "1 of 2 statements name it (50%)" in run("shard", p, "--key", "customer_id").stdout
+def test_lock_without_a_second_look(tmp_path):
+    code = 'def cancel(c, id):\n    s = Shipment.objects.get(id=id)\n    if s.status == "canceled":\n        raise ValueError\n    undo(s)\ndef undo(s):\n    s = Shipment.objects.select_for_update().get(id=s.id)\n%s    s.status = "canceled"\n    s.save()\nclass Base(models.Model):\n    pass\nclass Shipment(Base):\n    pass\n'
+    K = "locks, but never looks again"; p = project(tmp_path, code % ""); G = survey(p)["gaps"]; assert any(g["kind"] == K and "undo" in g["gap"] for g in G) and any(g["thing"] == "shipment" for g in G)     # Shipment is a model only through its parent
+    project(tmp_path, code % '    if s.status == "canceled":\n        return\n'); assert not any(g["kind"] == K for g in survey(p)["gaps"])

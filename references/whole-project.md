@@ -42,6 +42,7 @@ A row is a question, not a fault. The script knows shapes; you know meaning.
 | two stores, one after the other | saved here, never sent there | kill |
 | a copy nobody refreshes | a cache is made from this thing, and this writer leaves it old | pause, with `--also` |
 | copy cleared before the change is visible | a reader refills it with the old value before the commit | pause, with `--also` |
+| locks, but never looks again | the check came before the lock; whoever waited does it a second time | pause, on the call that checks |
 | a message can arrive twice | adds a row, no sign of a check for repeats | lost |
 | outside call inside a transaction | locks held while a stranger thinks; charged, then rolled back | lost |
 

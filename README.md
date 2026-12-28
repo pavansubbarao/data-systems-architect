@@ -75,10 +75,15 @@ It parses the code with tree-sitter (Java, Kotlin, Scala, C#, Go, Python, JavaSc
 - **States**: every place that moves a row from one state to another, and whether it looked first
 - **A ledger** of collisions to test, and **what it could not see**. Read that page first
 
-| Project | Modules | Files | Time |
+| Project | Language | Files | Time |
 |---|---|---|---|
-| Apache DolphinScheduler | 118 | 2,674 | 8 s |
-| Apache ShardingSphere | 254 | 5,266 | 20 s |
+| Saleor | Python | 2,641 | 8 s |
+| Mastodon | Ruby | 2,971 | 8 s |
+| Apache DolphinScheduler (118 modules) | Java | 2,674 | 8 s |
+| Gitea | Go | 2,377 | 14 s |
+| Apache ShardingSphere (254 modules) | Java | 5,266 | 20 s |
+| Keycloak | Java | 6,845 | 70 s |
+| n8n | TypeScript | 15,677 | 81 s |
 
 (Two processor cores. Later runs read only what changed.)
 

@@ -27,11 +27,11 @@ import argparse, collections, hashlib, json, os, re, signal, subprocess, sys, ti
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discover import REDIS, SQL, bare, finger, shape
-VERSION = 27
+VERSION = 32
 EXT = {".java": "java", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".tsx": "tsx", ".go": "go", ".rb": "ruby", ".php": "php", ".cs": "c_sharp", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".cxx": "cpp"}
 BLIND = {".ex", ".exs", ".erl", ".clj", ".swift", ".dart", ".pl", ".lua", ".fs", ".vb", ".groovy", ".hs", ".ml", ".vue", ".svelte", ".cbl", ".pls", ".pkb"}
 BUILD = re.compile(r"(^|/)(pom\.xml|package\.json|go\.mod|Cargo\.toml|build\.gradle(\.kts)?|pyproject\.toml|setup\.py|composer\.json|mix\.exs|[^/]+\.(csproj|gemspec))$")
-SKIP = re.compile(r"(^|/)(\.[^/]+|node_modules|vendor|dist|target|\.venv|venv|__pycache__|site-packages|third_party|generated)/|(^|/)(tests?|__tests__|specs?|testing|fixtures|mocks?|e2e|examples?|docs?|integration-tests?|__mocks__|androidTest)/|[^/]*(Test|Tests|IT|Spec)\.(java|kt|scala|cs)$|(_test\.|\.test\.|\.spec\.|/test_|\.min\.|\.d\.ts$|_pb2?\.|\.pb\.)", re.I)
+SKIP = re.compile(r"(^|/)(\.[^/]+|node_modules|vendor|dist|target|\.venv|venv|__pycache__|site-packages|third_party|generated)/|(^|/)(tests?|__tests__|specs?|testing|fixtures|mocks?|seeds?|seeders?|test[_-]?utils?|testlib|benchmarks?|e2e|examples?|docs?|integration-tests?|__mocks__|androidTest)/|[^/]*(Test|Tests|IT|Spec)\.(java|kt|scala|cs)$|(_test\.|\.test\.|\.spec\.|/test_|\.min\.|\.d\.ts$|_pb2?\.|\.pb\.)", re.I)
 SKIP_CASE = re.compile(r"[^/]*(Test|Tests|TestCase|IT|Spec)\.(java|kt|scala|cs|groovy)$")
 SKIP = re.compile(SKIP.pattern.replace(r"|[^/]*(Test|Tests|IT|Spec)\.(java|kt|scala|cs)$", ""), re.I)
 FUNC = {"method_declaration", "constructor_declaration", "function_declaration", "function_definition", "function_item", "method_definition", "method", "singleton_method", "generator_function_declaration", "local_function_statement", "arrow_function", "function_expression", "func_literal", "generator_function", "function_signature_item", "anonymous_function"}
@@ -195,11 +195,11 @@ def read_file(job):
         n, f, cls, inside = stack.pop(); t = n.type; seen += 1
         if t in CLASS and n.child_by_field_name("body") or t == "type_spec" or t == "type_declaration" and False:
             nm = n.child_by_field_name("name") or n.child_by_field_name("type"); name = head_type(T(nm)) if nm else "?"; b = n.child_by_field_name("body") or n; prev = n.parent if n.parent and n.parent.type == "decorated_definition" else n
-            head = data[prev.start_byte:b.start_byte].decode("utf-8", "replace"); lead = T(b)[:700] if EXT[ext] in ("python", "ruby", "php") else ""
-            tb = re.search(r"@Table(?:Name)?\(\s*(?:(?:name|value)\s*=\s*)?\"([\w.]+)\"|\[Table\(\"(\w+)\"|__tablename__\s*=\s*[\"'](\w+)|db_table\s*=\s*[\"'](\w+)|table_name\s*=\s*[\"'](\w+)|\$table\s*=\s*[\"'](\w+)|@Entity\(\s*(?:\{\s*name:\s*)?[\"'](\w+)|@Document\(\s*(?:collection\s*=\s*)?\"(\w+)", head + lead)
+            head = data[prev.start_byte:b.start_byte].decode("utf-8", "replace"); lead = T(b)[:6000] if EXT[ext] in ("python", "ruby", "php") else ""
+            tb = re.search(r"@Table(?:Name)?\(\s*(?:(?:name|value)\s*=\s*)?\"([\w.]+)\"|\[Table\(\"(\w+)\"|__tablename__\s*=\s*[\"'](\w+)[\"']|db_table\s*=\s*[\"'](\w+)[\"']|table_name\s*=\s*[\"'](\w+)[\"']|\$table\s*=\s*[\"'](\w+)[\"']|@Entity\(\s*(?:\{\s*name:\s*)?[\"'](\w+)|@Document\(\s*(?:collection\s*=\s*)?\"(\w+)", head + lead)
             ups = [head_type(x) for x in re.findall(r"[A-Z]\w*(?:<[^>]*>)?", re.sub(r"^.*?\b" + re.escape(name) + r"\b(<[^>]*>)?", "", head.replace("\n", " "), count=1))][:8]
             gen = re.search(r"(?:Repository|Mapper|Dao|IService|ServiceImpl|DAO)\w*\s*<\s*(?:\w+Mapper\s*,\s*)?(\w+)", head)
-            out["classes"].append(dict(name=name, ups=ups, table=next((bare(x) for x in tb.groups() if x), None) if tb else None, entity=gen[1] if gen else None, model=bool(tb or re.search(r"@Entity\b|@Document\b|@TableName", head) or MODEL.search(head + " " + lead)), tx=bool(re.search(r"@Transactional", head)), base=(re.search(r"@RequestMapping\(\s*(?:value\s*=\s*)?\"([^\"]*)", head) or [None, ""])[1], line=n.start_point[0] + 1, types={}))
+            par = re.search(r"<\s*([\w:]+)|\(([^)]*)\)|\bextends\s+([\w.]+)|:\s*([\w., ]+)", re.sub(r"^.*?\bclass\s+" + re.escape(name), "", head + (" " + lead[:200].split("\n")[0] if EXT[ext] == "ruby" else ""), count=1, flags=re.S)); out["classes"].append(dict(name=name, parents=[head_type(x.strip()) for x in re.split(r",", next((g for g in par.groups() if g), ""))][:4] if par else [], ups=ups, table=next((bare(x) for x in tb.groups() if x), None) if tb else None, entity=gen[1] if gen else None, model=bool(tb or re.search(r"@Entity\b|@Document\b|@TableName", head) or MODEL.search(head + " " + lead[:700])), tx=bool(re.search(r"@Transactional", head)), base=(re.search(r"@RequestMapping\(\s*(?:value\s*=\s*)?\"([^\"]*)", head) or [None, ""])[1], line=n.start_point[0] + 1, types={}))
             cls = name; inside = False
         elif t in FUNC:
             nm = n.child_by_field_name("name"); anon = nm is None or t in ("arrow_function", "function_expression", "func_literal", "anonymous_function", "generator_function"); name = None
@@ -249,6 +249,10 @@ def read_file(job):
         if MUTEX.search(body): f["flags"].append("mutex")
         if LOCK.search(body): f["flags"].append("lock")
         if re.search(r"\b(idempoten\w*|dedup\w*|already_?processed|processed_?(events?|messages?))\b", body, re.I): f["flags"].append("once")
+        m = re.search(r"(\w+)\s*(?::=|=)(?!=)[^=\n;]{0,160}?(select_for_update|for update|lockforupdate|lock_for_update|pessimistic_write|\.lock\((?:true)?\))|\b(\w+)\.(lock!|with_lock|reload\(lock: true\))", body, re.I)
+        if m:                                                                      # the row is locked, but nobody looks whether it is still what the caller saw
+            v = m[1] or m[3]; rest = body[m.end():].partition("\n")[2]
+            if v not in ("sql", "query", "qs", "queryset", "stmt", "q", "rows") and re.search(rf"\b{v}\b", rest) and not re.search(r"\b(find|get|fetch|first|select|reload|refresh)\w*\([\s\S]*\bif\b", rest) and re.search(r"save|update|create|delete|insert|[-+]=|destroy", rest) and not re.search(rf"\b(if|unless|elif|while|when|assert|switch|return\s+if|raise|throw|guard|exists?|match|case)\b[^\n]*\b{v}\b|\b{v}\b[^\n]*(\?|\bif\b|\bunless\b)|\b\w*(validate|check|ensure|assert|verify)\w*!?\(", rest, re.I): f["flags"].append("blindlock")
         if re.search(r"\bpipeline\(|\bmulti\(\)|\.multi\b", body): f["flags"].append("pipe")
         if re.search(r"\bif\b|\bwhen\b|\bunless\b|\bswitch\b|\bguard\b", body): f["flags"].append("if")
         f["flags"] = sorted(set(f["flags"]))
@@ -331,6 +335,11 @@ class Project:
                 for u in c["ups"]: impl[u].add(c["name"])
             for k, v in f["consts"].items(): consts[k].append((path, v))
             for k, what, name in f["refs"]: self.routes[name].append([k, what, self.mod[path]])
+        grown = {n for n, cs in cls.items() if any(c["model"] for c in cs)}; fresh = set(grown)     # a child of a model is a model
+        while fresh:
+            fresh = {k for u in fresh for k in impl.get(u, ()) if k not in grown and any(u in c.get("parents", ()) for c in cls[k]) and not REPO.search(k) and not re.search(r"(Serializer|Form|Admin|Factory|Manager|Type|Input|View|Error|Exception|Service|Test|Seeder|DTO|Request|Response)$", k)}; grown |= fresh
+            for k in fresh:
+                for c in cls[k]: c["model"] = True; self.models.setdefault(k.lower(), c["table"] or snake(k))
         table = lambda e: self.models.get(e.lower()) or snake(e); self.repo = {}; self.fam = collections.defaultdict(dict)
         for path, f in self.F.items():
             for c in f["classes"]:
@@ -479,6 +488,9 @@ class Project:
                     if c and not seen[c[-1]][2]: steps.setdefault(c[-1], set()).update((t, u))
             for i, T in steps.items():
                 f = self.fn[i]; self.find("several writes, no transaction", s, f"changes {', '.join(sorted(T)[:4])}{' and more' if len(T) > 4 else ''} one after the other; a crash in between leaves half", ("", "", f["line"], f), "F3", "P07", "kill", 2 if "pipe" in f["flags"] else 3)
+            for i, (d, via, tx, mu) in seen.items():
+                f = self.fn[i]
+                if "blindlock" in f["flags"] and via is not None and any("if" in self.fn[j]["flags"] for j in seen if j != i) and any(self.fn[j]["w"] for j in [i, *f["down"]]): self.find("locks, but never looks again", s, f"{label(f)} takes the lock and goes on without checking the state again; a second caller that waited does it all twice", ("", "", f["line"], f), "F5", "P07", "pause", 4)
             if db and msg and not any("outbox" in a["thing"] for a in db): self.find("two stores, one after the other", s, f"writes {names(db)}, then sends {msg[0][1]}", msg[0], "F3", "P11", "kill", 4)
             if db and ext: z = next((z for z in ext if z[4]), None); self.find("outside call inside a transaction" if z else "outside call and a stored change", s, f"writes {names(db)}, and calls {(z or ext[0])[1]}", z or ext[0], "F3", "P08", "lost", 4 if z else 3)
             if s["entry"] and s["entry"][0] == "message" and any(a["verb"].startswith(("insert", "create", "save", "add")) and not a["flags"] & {"once"} for a in db): a = next(a for a in db if a["verb"].startswith(("insert", "create", "save", "add"))); self.find("a message can arrive twice", s, f"adds to {a['thing']} with no sign of a check for repeats", (0, 0, a["f"]["line"], a["f"]), "F3", "P11", "lost", 4)
@@ -548,6 +560,8 @@ class Project:
         if gone(a) and b is not a and b["verb"].startswith("insert") and any(t == thing for i in b["seen"] for t, _, _ in self.fn[i]["r"]) or gone(a) and "once" in b["flags"]: s += 3; why.append(f"{label(b['f'])} finds the old row and relies on it while it is being removed")
         elif b["verb"].startswith("insert") and a["rmw"] and b is not a: s -= 2                          # a new row does not disturb an old one
         if "guessed" in a["how"] or "variable" in a["how"]: s -= 1
+        held = [i for i in route(a)[:-1] if self.fn[i]["flags"] & {"lock"}]
+        if held and a["rmw"]: s -= 2; why.append(f"but {label(self.fn[held[-1]])} above it takes a lock: does that lock cover this row?")
         if a["kinds"] <= {"program"}: s -= 2
         if a["f"]["path"].find("migrat") >= 0 and not a["f"].get("sqlfn"): s -= 4
         return dict(kind="pair", thing=thing, a=a, b=b, score=s, why=why)
@@ -585,7 +599,7 @@ def notes(P):
     p = os.path.join(P.out, LEDGER); d = {}; old = os.path.join(P.out, "ledger.tsv")
     if os.path.exists(old) and not os.path.exists(p): os.makedirs(os.path.dirname(p), exist_ok=True); os.replace(old, p)      # marks from an earlier version
     if os.path.exists(p):
-        for l in open(p, encoding="utf-8").read().splitlines()[1:]:
+        for l in open(p, encoding="utf-8").read().split("\n")[1:]:
             c = l.split("\t")
             if len(c) >= 7: d[c[1]] = dict(id=c[0], status=c[2], note=c[6])
     return d
@@ -670,7 +684,7 @@ def main():
     if o.command == "mark":
         if len(o.rest) < 2 or o.rest[1] not in ("clean", "bug", "dead", "blocked", "untested"): print("Use: mark PROJECT G12 clean|bug|dead|blocked|untested \"what was done\"", file=sys.stderr); sys.exit(2)
         if o.rest[1] != "untested" and len(o.rest) < 3: print("Say what was done, so that the next reader can trust it.", file=sys.stderr); sys.exit(2)
-        f = os.path.join(P.out, LEDGER); L = open(f, encoding="utf-8").read().splitlines(); hit = 0
+        f = os.path.join(P.out, LEDGER); L = open(f, encoding="utf-8").read().rstrip("\n").split("\n"); hit = 0
         for i, l in enumerate(L):
             c = l.split("\t")
             if c[0] == o.rest[0]: c[2] = o.rest[1]; c[6] = re.sub(r"\s+", " ", " ".join(o.rest[2:])); L[i] = "\t".join(c); hit = 1

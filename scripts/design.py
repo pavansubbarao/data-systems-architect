@@ -165,7 +165,7 @@ def units(P):
     """Every function, in three levels. A touches data. B leads there. C is the rest."""
     useful = {i for _, seen in P.start for i in seen}; src = {}; P.units = []; old = {}; p = os.path.join(P.out, READ)
     if os.path.exists(p):
-        for l in open(p, encoding="utf-8").read().splitlines()[1:]:
+        for l in open(p, encoding="utf-8").read().split("\n")[1:]:
             c = l.split("\t")
             if len(c) >= 6: old[c[1]] = c
     top = max([int(c[0][1:]) for c in old.values()] or [0]); seen = collections.Counter(); hot = collections.Counter(a["f"]["id"] for A in P.W.values() for a in A)
@@ -176,7 +176,7 @@ def units(P):
     for f in P.fn:
         if f["name"] == "(top level)" and not f["w"] or f["empty"] and not f["w"]: continue
         if f["path"] not in src: src[f["path"]] = open(os.path.join(P.root, f["path"]), encoding="utf-8", errors="replace").read().split("\n")
-        body = "\n".join(src[f["path"]][f["line"] - 1:f["end"]]); k = S.where(f); seen[k] += 1; k += f"#{seen[k]}" if seen[k] > 1 else ""; h = hashlib.sha1(body.encode()).hexdigest()[:10]; o = old.get(k)
+        body = "\n".join(src[f["path"]][f["line"] - 1:f["end"]]); k = re.sub(r"\s+", " ", S.where(f)); seen[k] += 1; k += f"#{seen[k]}" if seen[k] > 1 else ""; h = hashlib.sha1(body.encode()).hexdigest()[:10]; o = old.get(k)
         lv = "A" if f["id"] in up else "B" if f["id"] in lead or f["id"] in useful else "C"
         P.units.append(dict(f=f, key=k, sha=h, level=lv, body=body, id=o[0] if o else None, note=o[5] if o and o[3] == h else "", stale=bool(o and o[3] != h and o[5])))
     P.units.sort(key=lambda u: (u["level"], not u["f"]["w"], -hot[u["f"]["id"]], u["key"]))
@@ -212,7 +212,7 @@ def do_note(P, o):
 
 # ---- bets, and relatives
 def bets(P):
-    p = os.path.join(P.out, "03_test", "bets.tsv"); return dict(l.split("\t")[:2] for l in open(p, encoding="utf-8").read().splitlines()[1:]) if os.path.exists(p) else {}
+    p = os.path.join(P.out, "03_test", "bets.tsv"); return dict(l.split("\t")[:2] for l in open(p, encoding="utf-8").read().split("\n")[1:] if l) if os.path.exists(p) else {}
 def do_bet(P, o):
     g = next((g for g in P.gaps.values() if o.rest and g["id"] == o.rest[0]), None)
     if not g or len(o.rest) != 2 or not o.rest[1].rstrip("%").isdigit() or not 1 <= int(o.rest[1].rstrip("%")) <= 99: print("Use: bet PROJECT G12 70. From 1 to 99: nothing is certain before the test", file=sys.stderr); return 2
