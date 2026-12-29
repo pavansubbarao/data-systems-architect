@@ -2,7 +2,7 @@
 
 [![test](https://github.com/pavansubbarao/data-systems-architect/actions/workflows/test.yml/badge.svg)](https://github.com/pavansubbarao/data-systems-architect/actions/workflows/test.yml)
 
-**Find the bugs that only appear when two things happen at once, or when something dies halfway. In any language, in projects of any size.**
+**Find the bugs that only appear when two things happen at once, or when something dies halfway. For programs in any language that talk to a database, cache or queue server.**
 
 Reading code often misses these bugs. This project runs your real program, stops it at every gap, and lets a second worker in or kills it there. Then it checks whether the result still makes sense.
 
@@ -79,7 +79,9 @@ python3 scripts/before_merge.py path/to/project
 
 Then it describes each changed function that saves data: who else saves the same thing, what protects it, and what to ask. Nothing has to be running.
 
-**How good is it?** We took 33 real fixes for races, in five projects it was not tuned on, and undid each one. The brief showed code from the fix in 22. A simple alert fired in only 3. So silence is not safety, and the brief is there to be read, by you or by your AI assistant. On 85 ordinary commits an alert fired once.
+**How good is it?** We took 33 real fixes for races, in five projects it was not tuned on, and undid each one. The brief showed code from the fix in 22. A simple alert fired in only 3. So silence is not safety, and the brief is there to be read, by you or by your AI assistant. On 58 ordinary commits from three projects no alert fired.
+
+It raises an alert for nine shapes of bug. Each one has a test in [tests/test_claims.py](tests/test_claims.py) that adds the bug, then the fix. Those tests are small Django programs: real code is harder, as the numbers above show.
 
 ## Recover the design of a whole project
 

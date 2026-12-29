@@ -85,6 +85,12 @@ def own(P, g):
     return set(route(g["a"])) if g["kind"] == "pair" else {g["at"][3]["id"]}
 
 
+FACT = {"F1": "Distance costs time", "F2": "One machine is finite", "F3": "Parts fail, and silence can mean anything", "F4": "There is no shared now: copies are always a little old", "F5": "Things overlap", "F6": "Everything changes", "F7": "Data stands for people"}
+ALERT = {"several writes, no transaction": 4, "a message can arrive twice": 4, "a copy nobody refreshes": 4, "copy cleared before the change is visible": 4}      # these say one clear thing, so they speak earlier
+loud = lambda g: g["score"] >= ALERT.get(g["kind"], 5)
+fact = lambda g: FACT["F5" if g["kind"] == "pair" else g["fact"]]
+
+
 def compare(old, new, lines, back=None):
     """The rows that this change adds, and the ones it closes. A row that only moved is neither."""
     def table(P):
@@ -92,9 +98,9 @@ def compare(old, new, lines, back=None):
         for g in P.gaps.values(): t[oneline(g).split(" against ")[0]].append(g)
         return t
     A, B = table(old), table(new); best = lambda L: max((g["score"] for g in L), default=0)
-    more = [max(L, key=lambda g: g["score"]) for k, L in B.items() if (len(L) > len(A.get(k, [])) or best(L) >= 5 > best(A.get(k, []))) and best(L) > best(A.get(k, []))]
-    less = [max(L, key=lambda g: g["score"]) for k, L in A.items() if best(L) >= 5 and best(B.get(k, [])) < 5]
-    gone = collections.Counter((g["kind"], g.get("thing")) for k, L in A.items() if k not in B for g in [max(L, key=lambda g: g["score"])] if best(L) >= 5); mine = changed_functions(new, lines); keep = []
+    more = [max(L, key=lambda g: g["score"]) for k, L in B.items() if (len(L) > len(A.get(k, [])) or (any(map(loud, L)) and not any(map(loud, A.get(k, []))))) and best(L) > best(A.get(k, []))]
+    less = [max(L, key=lambda g: g["score"]) for k, L in A.items() if any(map(loud, L)) and not any(map(loud, B.get(k, [])))]
+    gone = collections.Counter((g["kind"], g.get("thing")) for k, L in A.items() if k not in B for g in [max(L, key=lambda g: g["score"])] if loud(g)); mine = changed_functions(new, lines); keep = []
     for g in sorted(more, key=lambda g: -g["score"]):
         if not own(new, g) & mine: continue
         k = (g["kind"], g.get("thing"))
@@ -161,11 +167,12 @@ def brief(P, lines, top):
         elif not any(x[2] for t in things for x in W[t]): q.append(f"It saves {things[0]}. Was that decided from something read earlier, perhaps by a caller?")
         if any(re.match("insert|create|add|save|bulk", x[1]) for t in things for x in W[t]): q.append("If this runs twice at once, does a unique rule in the database stop a second row? What does the loser see?")
         if len(W) > 1 and not (flags | over) & {"tx"}: q.append(f"It saves {' and '.join(list(W)[:3])}. I see no transaction. What is left if it stops between them?")
+        for k in sorted(k for k, T in P.made_from.items() if set(things) & T)[:1]: q.append(f"The copy {k.split(':', 1)[-1]} is made from {', '.join(sorted(set(things) & P.made_from[k]))}. Is it cleared after the save is final, on every path?")
         fx = [z[1] for j in seen for z in P.fn[j]["fx"]]
         if fx: q.append(f"It also reaches outside ({fx[0][-50:]}). If that part fails or is repeated, is the saved data still true?")
         free = [o for o in others if o[3]]
         if free and not lock: q.insert(0, f"{free[0][1]} saves {free[0][0]} too and {free[0][3][0]}. This one does not. Why?")
-        out.append(dict(rank=(near, -len(things)), function=label(f), where=at(f), saves=list(W)[:6], guards=[n for k, n in (("lock", "a lock"), ("mutex", "a lock in memory"), ("tx", "a transaction")) if k in flags] + (["a transaction or lock in a caller"] if over & {"tx", "lock"} and not flags & {"tx", "lock"} else []), others=[dict(saves=o[0], function=o[1], where=o[2], care=o[3]) for o in others[:3]], ask=q[:4]))
+        out.append(dict(rank=(near, -len(things)), function=label(f), where=at(f), saves=list(W)[:6], guards=[n for k, n in (("lock", "a lock"), ("mutex", "a lock in memory"), ("tx", "a transaction")) if k in flags] + (["a transaction or lock in a caller"] if over & {"tx", "lock"} and not flags & {"tx", "lock"} else []), others=[dict(saves=o[0], function=o[1], where=o[2], care=o[3]) for o in others[:3]], ask=q[:5]))
     out.sort(key=lambda b: (b["rank"], b["where"])); [b.pop("rank") for b in out]; return out[:top], len(out)
 
 
@@ -192,13 +199,13 @@ def main():
             tarfile.open(fileobj=io.BytesIO(git(folder, "archive", base, ".", text=False))).extractall(d, filter="data")
             new = look(folder, store); old_store = tempfile.mkdtemp(dir=d, prefix=".store"); shutil.copy(os.path.join(store, "cache.json"), old_store); old = look(d, old_store)
     except (RuntimeError, OSError, tarfile.TarError) as e: print(f"Could not compare: {e}", file=sys.stderr); sys.exit(2)
-    lines = touched(folder, base); added, closed = compare(old, new, lines); reads, total = brief(new, lines, o.brief); weak = [g for g in added if g["score"] < 5]; added = added if o.all else [g for g in added if g["score"] >= 5]
-    if o.json: print(json.dumps(dict(base=base, files=len(code), added=[dict(score=g["score"], gap=oneline(g), why=why(g), where=spot(g), seen=STORY.get(g["kind"], ("", ""))[0], cure=STORY.get(g["kind"], ("", ""))[1], mode=mode(g)) for g in added], closed=[oneline(g) for g in closed], read=reads), indent=1)); sys.exit(bool(added))
+    lines = touched(folder, base); added, closed = compare(old, new, lines); reads, total = brief(new, lines, o.brief); weak = [g for g in added if not loud(g)]; added = added if o.all else [g for g in added if loud(g)]
+    if o.json: print(json.dumps(dict(base=base, files=len(code), added=[dict(score=g["score"], gap=oneline(g), why=why(g), fact=fact(g), where=spot(g), seen=STORY.get(g["kind"], ("", ""))[0], cure=STORY.get(g["kind"], ("", ""))[1], mode=mode(g)) for g in added], closed=[oneline(g) for g in closed], read=reads), indent=1)); sys.exit(bool(added))
     print(f"{len(code)} changed files, compared with {base[:9]}.")
     if not added: print("No alert." + (f" ({len(weak)} weaker: --all)" if weak else ""))
     for n, g in enumerate(added[:o.top], 1):
         s = STORY.get(g["kind"], (why(g), "")); L = spot(g)
-        print(f"\n{n}. {oneline(g)}\n   What could happen  {s[0]}\n   Where              {L[0]}" + "".join(f"\n                      {x}" for x in L[1:]) + f"\n   Why I ask          {why(g)}\n   Usual cure         {s[1]}\n   Prove it           wire_test.py --mode {mode(g)}")
+        print(f"\n{n}. {oneline(g)}\n   What could happen  {s[0]}\n   Where              {L[0]}" + "".join(f"\n                      {x}" for x in L[1:]) + f"\n   Why I ask          {why(g)}\n   The fact behind it {fact(g)}\n   Usual cure         {s[1]}\n   Prove it           wire_test.py --mode {mode(g)}")
     if len(added) > o.top: print(f"\n{len(added) - o.top} more: --top {len(added)}")
     if closed: print("\nThis change closes: " + "; ".join(oneline(g) for g in closed[:5]) + (f" and {len(closed) - 5} more" if len(closed) > 5 else ""))
     if reads:

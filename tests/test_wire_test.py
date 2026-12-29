@@ -50,6 +50,9 @@ def test_failure_can_be_shown_and_repeated(run, tmp_path):
     code, res = run("unsafe", "--mode", "pause", "--show", str(page), "--write-test", str(script)); steps = res[0]["leads"][0]["story"]
     kinds = [s["kind"] for s in steps]; assert "pause" in kinds and kinds.index("pause") < kinds.index("go") and any(s["who"] == "B" and s["text"] == "set 1" for s in steps)
     assert "Failure replay" in page.read_text() and subprocess.run([str(script)], env={**os.environ, "WIRE_TEST": TOOL}, capture_output=True).returncode == 1
+    script.write_text(script.read_text().replace("unsafe.py", "safe.py")); alone = {k: v for k, v in os.environ.items() if k != "WIRE_TEST"}
+    assert subprocess.run([str(script)], env=alone, capture_output=True).returncode == 0                          # the bug is fixed
+    assert subprocess.run([str(script)], env={**alone, "WIRE_TEST": "/nowhere"}, capture_output=True).returncode == 2      # a missing tool is not a bug
 def test_unsteady_outcome_is_refused(run):
     code, why = run("safe", "--observe", "date +%N"); assert code == 2 and "two different outcomes" in why
 def test_only_this_machine(run):

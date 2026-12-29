@@ -333,12 +333,13 @@ def text(r):
 
 def write_test(o, jobs, res):
     """One line per different failure. Replays go by number, so rerun the whole test after a big change."""
-    cmds = {t: e for t, e, _ in jobs}; L = ["#!/usr/bin/env bash", "# Repeats failures found by wire_test.py. Fails while the bug is there, passes once it is fixed.", "# Needs the same throwaway server on " + o.to, "failed=0"]
+    cmds = {t: e for t, e, _ in jobs}; L = ["#!/usr/bin/env bash", "# Repeats failures found by wire_test.py. Fails while the bug is there, passes once it is fixed.", "# Exit 0: fixed. 1: the bug is there. 2: could not test. Needs the same throwaway server on " + o.to,
+        f'tool="${{WIRE_TEST:-{os.path.abspath(__file__)}}}"', '[ -f "$tool" ] || { echo "Set WIRE_TEST to the path of wire_test.py" >&2; exit 2; }', "failed=0"]
     for r in res:
         if not r["leads"]: continue
         full = {**{n: getattr(o, n) for n in ("to", "setup", "observe", "c", "service", "recover", "good", "hide", "db")}, **cmds[r["pair"]]}
         args = " ".join(f"--{n} {shlex.quote(v)}" for n, v in full.items() if v) + "".join(f" --also {shlex.quote(x)}" for x in o.also or []) + f" --block {o.block:g} --limit {o.limit:g}" + (" --ignore-output" if o.ignore_output else "") + (" --tls" if o.tls else "")
-        L.append(f'python3 "${{WIRE_TEST:-wire_test.py}}" --mode {r["mode"]} {args} || failed=1')
+        L.append(f'python3 "$tool" --mode {r["mode"]} {args}; code=$?; [ $code = 2 ] && exit 2; [ $code = 0 ] || failed=1')
     with open(o.write_test, "w") as f: f.write("\n".join(L + ["exit $failed", ""]))
     os.chmod(o.write_test, 0o755)
 

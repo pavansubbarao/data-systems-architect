@@ -32,7 +32,8 @@ Measured by undoing real fixes for races in open source projects, picked by titl
 | the brief showed changed code from the fix | 22 |
 | neither the code nor an alert | 11 |
 
-- On 85 ordinary commits an alert fired on 1, and the brief was empty on 57.
+- On 58 ordinary commits no alert fired, and the brief was empty on 39.
+- Nine shapes raise an alert: a lost change, a lock with no second look, half saved, saved but not sent, marked done too early, a repeated message, a forgotten copy, a copy cleared too early, an outside call inside a transaction.
 - **So no alert means almost nothing.** The brief puts the right code in front of a reader. The reader finds the fault. How often a reader does was not measured.
 - An empty brief on a change that you know saves data means the tool did not recognise it. Say so, and read the change yourself.
 - Expect 5 to 20 seconds on a few thousand files, and minutes on the largest.

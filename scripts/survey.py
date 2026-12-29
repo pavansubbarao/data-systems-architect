@@ -27,7 +27,7 @@ import argparse, collections, hashlib, json, os, re, signal, subprocess, sys, ti
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discover import REDIS, SQL, bare, finger, shape
-VERSION = 36
+VERSION = 37
 EXT = {".java": "java", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".tsx": "tsx", ".go": "go", ".rb": "ruby", ".php": "php", ".cs": "c_sharp", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".cxx": "cpp"}
 BLIND = {".ex", ".exs", ".erl", ".clj", ".swift", ".dart", ".pl", ".lua", ".fs", ".vb", ".groovy", ".hs", ".ml", ".vue", ".svelte", ".cbl", ".pls", ".pkb"}
 BUILD = re.compile(r"(^|/)(pom\.xml|package\.json|go\.mod|Cargo\.toml|build\.gradle(\.kts)?|pyproject\.toml|setup\.py|composer\.json|mix\.exs|[^/]+\.(csproj|gemspec))$")
@@ -141,7 +141,7 @@ def read_file(job):
             if m: f["entry"] = [k, re.sub(r"\s+", " ", head[m.start():m.start() + 90]).split("\n")[0].split(") ")[0][:80]]; break
         for m in re.finditer(r"@(Cacheable|CacheEvict|CachePut)\s*\(([^\n]*)", head):
             nm = re.search(r"(?:value|cacheNames)\s*=\s*\{?\s*([\"']?[\w.:#-]+[\"']?)|^\s*([\"'][^\"']+[\"'])", m[2]); f["cache"].append(["fill" if m[1] == "Cacheable" else "clear", (nm[1] or nm[2]).strip("\"'") if nm else "(default)"])
-        if TX.search(head): f["flags"].append("tx")
+        if TX.search(head): f["flags"].append("tx"); f["txl"] = [[f["line"], f["end"]]]
         if MUTEX.search(head): f["flags"].append("mutex")
         if LOCK.search(head): f["flags"].append("lock")
         for m in re.finditer(r"\b([A-Z][\w.]*(?:<[^>()]*>)?)\s+(\w+)\s*[,)=]|(\w+)\s*:\s*&?(?:mut\s+)?([A-Z]\w*)|(\w+)\s+\*?(?:\w+\.)?([A-Z]\w*)\s*[,)]", head): f["types"][m[2] or m[3] or m[5]] = full_type(m[1] or m[4] or m[6])
@@ -245,7 +245,7 @@ def read_file(job):
         stack += [(c, f, cls, inside) for c in reversed(n.named_children)]
     for f in out["fns"] + [top]:
         body = b"\n".join(lines[f["line"] - 1:f["end"]]).decode("utf-8", "replace") if f is not top else ""
-        if TX.search(body): f["flags"].append("tx")
+        if TX.search(body): f["flags"].append("tx"); f.setdefault("txl", inside_transaction(body, f["line"]))
         if MUTEX.search(body): f["flags"].append("mutex")
         if LOCK.search(body): f["flags"].append("lock")
         if re.search(r"\b(idempoten\w*|dedup\w*|already_?processed|processed_?(events?|messages?))\b", body, re.I): f["flags"].append("once")
@@ -285,6 +285,30 @@ def mybatis(text, out):
 
 # ---- the whole project
 THE_WORK = r"\b\w*(?:apply|credit|charge|refund|transfer|deliver|fulfil|grant|activate|provision|send|publish|dispatch|enqueue|perform_async)\w*!?\s*\("
+
+
+def inside_transaction(body, first):
+    """The lines that really sit between the start of a transaction and its end, read from the indentation or the commit."""
+    L, out = body.split("\n"), []; deep = lambda l: len(l) - len(l.lstrip())
+    for i, l in enumerate(L):
+        if not TX.search(l) or re.search(r"commit|rollback|on_commit", l, re.I): continue
+        end = next((j for j in range(i + 1, len(L)) if re.search(r"\bcommit\w*\s*\(|\bCOMMIT\b", L[j])), None) if re.search(r"begin|savepoint|autocommit", l, re.I) else None
+        if end is None: end = next((j for j in range(i + 1, len(L)) if L[j].strip() and deep(L[j]) <= deep(l)), len(L)) - 1
+        if end > i: out.append([first + i, first + end])
+    return out
+
+
+CACHE_AT = re.compile(r"(^|[.\->:$@_])(rails\.)?(_?\w*cache(manager|service|client|store|repository)?_?|caches\[[^\]]+\])$", re.I)
+CACHE_FILL = re.compile(r"^(set\w*|put\w*|add|fetch|remember\w*|getorset\w*|getorcreate\w*|get_or_set|getoradd\w*|wrap|write)$", re.I)
+CACHE_CLEAR = re.compile(r"^(delete\w*|del|forget\w*|remove\w*|invalidate\w*|evict\w*|clear\w*|bust\w*|expire\w*)$", re.I)
+
+
+def cache_name(args):
+    """"price:42", f"price:{id}" and `price:${id}` are the same copy: price."""
+    m = re.match(r"\s*\(?\s*\[?\s*(?:[fbru]{0,2}|\$@?)([\"'`])(.*?)\1", args)
+    if m: k = re.sub(r"[^\w]+$", "", re.split(r"[{%$#]|:(?=\d)", m[2])[0])
+    else: m = re.match(r"\s*\(?\s*([A-Za-z_][\w.]*)", args); k = m[1].split(".")[-1].lower() if m else ""
+    return k if len(k) > 2 else ""
 
 
 def asks_in_the_update(body):
@@ -406,6 +430,11 @@ class Project:
         for l, q, w, rd in x["stm"]: x["ev"].append([l, "write" if w else "read", q])
         for recv, name, args, line in x["calls"]:
             last = re.split(r"\?\.|\.|->|::", recv)[-1]; var = re.sub(r"\(.*|\W", "", last); typ = T.get(var) or (T.get(var.lstrip("_")) if var else None) or (var if var[:1].isupper() else (var[:1].upper() + var[1:] if var else "")); n = low(re.sub("Async$", "", name)); full = f"{recv}.{name}"; done = False; typ, _, ent = typ.partition("<"); had = (len(x["w"]), len(x["r"]), len(x["fx"]))
+            if CACHE_AT.search(recv) and not re.search(r"redis", recv, re.I) and (CACHE_FILL.match(name) or CACHE_CLEAR.match(name)):
+                k = cache_name(args)
+                if k: x["cache"] = [*x.get("cache", []), ["fill" if CACHE_FILL.match(name) else "clear", k]]; x.setdefault("cleared", []).append(line) if CACHE_CLEAR.match(name) else None
+                if k and re.search(r"\b(ex|px|ttl|timeout|expir\w*|duration|max_?age|timespan)\b|,\s*\d[\d *_]*\)?\s*$", args, re.I): x["cachelim"] = True
+                continue
             # Redis and queues
             if (re.search(r"redis|\brdb\b|jedis|opsfor|stringredistemplate|rediscache", full, re.I) or x["redis"] and re.search(r"(conn(ection)?|pipe(line)?|client|multi|tx|transaction|cache|^r|^p)$", re.sub(r"\(.*", "", last), re.I) and (n not in ("set", "delete", "copy", "append", "publish", "move", "persist", "rename", "restore", "expire", "del") or "pipe" in last.lower() or args[:1] in "\"'`f")) and (n in REDIS or n in ("setifabsent", "increment", "decrement", "leftpush", "rightpop", "convertandsend", "put", "delete", "setobject", "deleteobject")):
                 lit = re.match(r"[^\"'`]{0,30}([\"'`])(.*?)\1", args); key = shape(lit[2]) if lit else redis_key(args.split(",")[0], x)
@@ -566,7 +595,7 @@ class Project:
             if fill:
                 T = {r[0] for i in below(x["id"], 2) for r in self.fn[i]["r"]} - {t for i in below(x["id"], 1) for _, t, *_ in self.fn[i]["w"]}
                 for k in fill: F[k] |= T
-                if any(re.search(r"\b(ex|px|ttl|timeout|expire\w*|duration)\b|setex", c[1] + " " + c[2], re.I) for c in x["calls"]): lim |= fill
+                if x.get("cachelim") or any(re.search(r"\b(ex|px|ttl|timeout|expire\w*|duration)\b|setex", c[1] + " " + c[2], re.I) for c in x["calls"]): lim |= fill
         late = any(f.get("late") for f in self.F.values())
         self.made_from = {k: v for k, v in F.items() if v}; of = collections.defaultdict(set)
         for k, T in self.made_from.items():
@@ -578,7 +607,8 @@ class Project:
                 f = self.fn[i]
                 for v, t, *_ in f["w"]:
                     for k in sorted(of.get(t, set()) - hit): self.find("a copy nobody refreshes", s, f"changes {t}, but never clears or refills {k}, which is made from it" + (" (a time limit bounds how long it stays old)" if k in lim else "") + (". Only new rows: it matters if the copy is a list, or remembers that something was not there" if only_new(f, t) else ""), ("", k, f["line"], f), "F4", "P12", "pause", (2 if k in lim else 4) - 2 * only_new(f, t))
-                if tx and not late and any(k == "clear" for k, _ in f.get("cache", [])) and any(self.fn[j]["w"] for j in below(i)): self.find("copy cleared before the change is visible", s, f"clears {', '.join(n for k, n in f['cache'] if k == 'clear')} around a transaction: a reader can refill it with the old value before the commit", ("", "", f["line"], f), "F5", "P12", "pause", 3)
+                shut = f.get("cleared"); inside = any(a <= l <= b for l in shut or [] for a, b in f.get("txl") or [])
+                if (inside if shut and "tx" in f["flags"] else tx) and not late and any(k == "clear" for k, _ in f.get("cache", [])) and any(self.fn[j]["w"] for j in below(i)): self.find("copy cleared before the change is visible", s, f"clears {', '.join(n for k, n in f['cache'] if k == 'clear')} around a transaction: a reader can refill it with the old value before the commit", ("", "", f["line"], f), "F5", "P12", "pause", 4 if shut and inside else 3)
     def pair(self, thing, a, b, differ):
         s, why = 0, []; guard = lambda z: bool(z["flags"] & {"lock", "condition", "mutex"}); gone = lambda z: bool(re.match("delete|remove|truncate|destroy", z["verb"]))
         if a["rmw"]: s += 1 if gone(a) else 4; why.append(f"looks at it, then {'removes' if gone(a) else 'changes'} it with no lock or condition")
