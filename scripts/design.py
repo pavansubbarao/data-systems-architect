@@ -13,7 +13,7 @@ PRIVATE = re.compile(r"status|state|phase|stage", re.I)
 STAGES = {
 "01_read": ("read the code that matters", "Know what the code promises, function by function, instead of guessing from names.", ["`survey.py read PROJECT`: it prints the next unread code, about 6,000 tokens at a time", "../_map/DESIGN.md, once, to know where you are"], "the rest of `_map/`, or whole source files", ["Read what is printed. For each function write one line: what it promises, what it relies on, what it does when something fails.", "Record it: `survey.py note PROJECT R7 \"...\"`. A line that only repeats the name is not a note.", "Go on until level A is 100%. Then level B. Level C is sampled: read ten, and more if one of them surprises you.", "A changed function becomes unread again by itself."], "reading.tsv, written by the script", "Pick three notes at random and open the code beside them. Are they true?"),
 "02_rules": ("name what must never be wrong", "A collision is only a fault if it breaks a rule. Find the rules.", ["../01_read/reading.tsv", "../_map/states.md", "../_map/stores/<thing>.md, for the things that matter"], "source files, except at a line a page names", ["For each important thing, write one rule that a query could check.", "Say where it is decided, as `path:line`. If the answer is \"nowhere\" or \"in three places\", write that: it is a finding.", "List every writer that could break it, also clean-up, retries and support tools."], "rules.md", "The person who owns the product reads the rules aloud and corrects them. Nothing below is worth doing before that."),
-"03_test": ("run the collisions", "Turn suspicions into results.", ["../02_rules/rules.md", "`survey.py next PROJECT`: the strongest untested rows, with their lines", "`survey.py show PROJECT G12`: one row"], "the whole of ledger.tsv", ["Take rows that can break a rule first, whatever their score.", "Before each run, bet: `survey.py bet PROJECT G12 70`. A guess you wrote down cannot be bent afterwards.", "Run the real code with the tester the row names. If only the statements can be run, say so.", "`survey.py mark PROJECT G12 clean|bug|dead|blocked \"what was run\"`", "After a bug: `survey.py like PROJECT G12`. A fault seldom lives alone."], "ledger.tsv, written by the script; replay pages in replays/", "Watch one replay. Could it happen on a Tuesday afternoon, and who would be hurt?"),
+"03_test": ("run the collisions", "Turn suspicions into results.", ["../02_rules/rules.md", "`survey.py next PROJECT`: the strongest untested rows, with their lines", "`survey.py show PROJECT G12`: one row"], "the whole of ledger.tsv", ["Take rows that can break a rule first, whatever their score.", "Before each run, bet: `survey.py bet PROJECT G12 70`. A guess you wrote down cannot be bent afterwards.", "`prove.py new PROJECT G12` writes the test for the row. Fill its blanks, then `prove.py run`. It marks the row. If only the statements can be run, say so.", "By hand: `survey.py mark PROJECT G12 clean|bug|dead|blocked \"what was run\"`", "After a bug: `survey.py like PROJECT G12`. A fault seldom lives alone."], "ledger.tsv, written by the script; replay pages in replays/", "Watch one replay. Could it happen on a Tuesday afternoon, and who would be hurt?"),
 "04_report": ("say what is true", "Tell people what was found, what was not tested and what cannot be seen.", ["ledger rows marked bug", "../02_rules/rules.md", "../_map/COVERAGE.md"], "clean rows, one by one: give their number", ["Copy the finding format from the skill's find.md. Every claim ends with `path:line`.", "Three lists: proven, not tested, not visible. Never the words \"the project is safe\"."], "report.md", "Read it as the person who has to fix it on Monday. Is the first step clear?"),
 }
 RULES = """---
@@ -191,7 +191,7 @@ def save(P):
 def progress(P):
     n, d = collections.Counter(u["level"] for u in P.units), collections.Counter(u["level"] for u in P.units if u["note"]); say = dict(A="touch data", B="lead there", C="the rest"); st = sum(u["stale"] and not u["note"] for u in P.units)
     r = open(os.path.join(P.out, "02_rules", "rules.md"), encoding="utf-8").read(); rules = len(re.findall(r"^## ", re.sub(r"<!--.*?-->", "", r, flags=re.S), re.M))
-    return "Read: " + ", ".join(f"{d[k]} of {n[k]} that {say[k]}" if k != "C" else f"{d[k]} of {n[k]} others" for k in "ABC") + f"{f' ({st} changed since they were read)' if st else ''}.\nRules written: {rules}. Report: {'yes' if os.path.exists(os.path.join(P.out, '04_report', 'report.md')) else 'not yet'}." + score(P)
+    return "Read: " + ", ".join(f"{d[k]} of {n[k]} that {say[k]}" if k != "C" else f"{d[k]} of {n[k]} others" for k in "ABC") + f"{f' ({st} changed since they were read)' if st else ''}.\nRules written: {rules}. Report: {'yes' if os.path.exists(os.path.join(P.out, '04_report', 'report.md')) else 'not yet'}." + (lambda c: f"\nProofs: {', '.join(f'{v} {k}' for k, v in c.most_common())}." if c else "")(collections.Counter(s for _, s, _ in proof_states(P))) + score(P)
 def do_read(P, o):
     Q = [u for u in P.units if not u["note"] and (not o.module or u["f"]["mod"] == o.module)]; room = o.budget * 4; shown = 0
     print(progress(P) + "\n")
@@ -254,6 +254,10 @@ def do_shard(P, o):
     print("Counted in the code, not in traffic: one statement may be 90% of your load. Ask fit.py shard next."); return 0
 
 # ---- is the workspace sound?
+def proof_states(P):
+    """Each kept proof and where it stands, read from its folder."""
+    import prove
+    return [(os.path.basename(d).split("-")[0], *prove.state(S, P, d)) for d in prove.proofs(P)]
 def do_check(P, o):
     bad, warn = [], []; words = lambda n: len(open(os.path.join(P.out, n), encoding="utf-8").read().split())
     for n, m in [("CLAUDE.md", 600), ("CONTEXT.md", 350)] + [(f"{k}/CONTEXT.md", 350) for k in STAGES]:
@@ -273,6 +277,8 @@ def do_check(P, o):
     A = [u for u in P.units if u["level"] == "A"]; d = sum(bool(u["note"]) for u in A)
     if d < len(A): warn.append(f"stage 01 is not done: {len(A) - d} functions that touch data are unread")
     if not re.search(r"^## ", re.sub(r"<!--.*?-->", "", open(os.path.join(P.out, "02_rules", "rules.md"), encoding="utf-8").read(), flags=re.S), re.M): warn.append("stage 02 is not done: no rules yet")
+    for n, s, why_ in proof_states(P):
+        if s in ("old", "bug", "to fill", "not tested"): warn.append(f"proof {n} is {s}: {why_}")
     left = [g for g in P.gaps.values() if g["score"] >= 5 and g["status"] == "untested"]
     if left: warn.append(f"stage 03 is not done: {len(left)} strong rows are untested")
     print("\n".join(["FAIL  " + b for b in bad] + ["open  " + w for w in warn]) or "Sound and complete."); return 1 if bad else 0

@@ -12,10 +12,13 @@ jobs:
       - uses: actions/checkout@v4
       - {uses: actions/setup-node@v4, with: {node-version: 22}}
       - {uses: actions/setup-python@v5, with: {python-version: "3.12"}}
-      - run: sudo apt-get update -q && sudo apt-get install -qy redis-tools postgresql-client clang llvm && python3 -m pip install -q pytest -r scripts/requirements.txt
+      - run: sudo apt-get update -q && sudo apt-get install -qy redis-tools postgresql-client clang llvm && python3 -m pip install -q pytest psycopg2-binary -r scripts/requirements.txt
       - run: python3 -m pytest -q
       - run: examples/languages/try_all.sh
       - run: examples/memory/try_all.sh
+      - name: A question becomes a kept proof
+        run: examples/prove/try.sh
+        env: {PG: "postgres://postgres@127.0.0.1:5432"}
       - name: Inside one database call
         run: |
           try() { python3 scripts/wire_test.py --to 127.0.0.1:5432 --db "$TEST_POSTGRES" --setup 'psql -qh 127.0.0.1 -p $PORT -U postgres -f examples/inside/shop.sql' --a "psql -qh 127.0.0.1 -p \$PORT -U postgres -o /dev/null -Atc 'select sell_$1()'" --observe "psql -h 127.0.0.1 -p \$PORT -U postgres -Atc 'select stock from shop'" --mode "$2"; }

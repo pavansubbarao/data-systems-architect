@@ -79,9 +79,42 @@ python3 scripts/before_merge.py path/to/project
 
 Then it describes each changed function that saves data: who else saves the same thing, what protects it, and what to ask. Nothing has to be running.
 
-**How good is it?** We took 33 real fixes for races, in five projects it was not tuned on, and undid each one. The brief showed code from the fix in 22. A simple alert fired in only 3. So silence is not safety, and the brief is there to be read, by you or by your AI assistant. On 58 ordinary commits from three projects no alert fired.
+**How good is it?** We took 33 real fixes for races, in five projects it was not tuned on, and undid each one. The brief showed code from the fix in 22. A simple alert fired in only 3. So silence is not safety, and the brief is there to be read, by you or by your AI assistant. On 56 ordinary commits from three projects no alert fired.
 
 It raises an alert for nine shapes of bug. Each one has a test in [tests/test_claims.py](tests/test_claims.py) that adds the bug, then the fix. Those tests are small Django programs: real code is harder, as the numbers above show.
+
+## It writes the proof for you
+
+A question is only worth something once it has been run. `prove.py` writes that run.
+
+```
+python3 scripts/prove.py new path/to/project server.js:14
+```
+
+```
+Proof 1: redis:seats: POST /book against itself
+  .data-brain/03_test/proofs/1-POST_book/plan.json
+  1 blanks to fill: FILL_start_value_of_seats
+```
+
+It found the Redis address, how to start the server, the web address of the function and what to look at afterwards. It could not know how many seats to start with, so it asks. With one seat:
+
+```
+python3 scripts/prove.py run path/to/project 1
+
+# Proof 1: BUG
+- A + A, pause: 2 places tried, 1 went wrong
+  - got:               A booked, B booked, 0 seats
+  - a normal run gives: A booked, B sold out, 0 seats
+```
+
+(Shortened.) One seat, two tickets. The folder now holds the replay page and a test.
+
+- **It remembers.** Fix the code and `prove.py status` says the proof is old. `prove.py rerun` says `FIXED`. Put `rerun` in CI.
+- **It stops repeating itself.** `before_merge.py` reads the proofs. A question that a run has cleared is listed as proven safe, until that code changes.
+- **It leaves your data alone.** For Postgres it works on a copy called `name_proof`. A password is never written to a file.
+
+[examples/prove](examples/prove) runs this whole loop on two small programs, JavaScript with Redis and Python with Postgres. One needed one blank, the other none. Those are the only two it has been run on from start to end: on a real project expect more blanks, such as how to sign in. See [references/prove.md](references/prove.md).
 
 ## Recover the design of a whole project
 

@@ -27,7 +27,7 @@ import argparse, collections, hashlib, json, os, re, signal, subprocess, sys, ti
 from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discover import REDIS, SQL, bare, finger, shape
-VERSION = 37
+VERSION = 38
 EXT = {".java": "java", ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".mts": "typescript", ".tsx": "tsx", ".go": "go", ".rb": "ruby", ".php": "php", ".cs": "c_sharp", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".cxx": "cpp"}
 BLIND = {".ex", ".exs", ".erl", ".clj", ".swift", ".dart", ".pl", ".lua", ".fs", ".vb", ".groovy", ".hs", ".ml", ".vue", ".svelte", ".cbl", ".pls", ".pkb"}
 BUILD = re.compile(r"(^|/)(pom\.xml|package\.json|go\.mod|Cargo\.toml|build\.gradle(\.kts)?|pyproject\.toml|setup\.py|composer\.json|mix\.exs|[^/]+\.(csproj|gemspec))$")
@@ -58,6 +58,8 @@ ENTRY = [("request", re.compile(r"@(Request|Get|Post|Put|Patch|Delete)Mapping\b|
 ROUTE = re.compile(r"(?:^|\W)(app|router|route|server|fastify|api|\w*router|\w*routes?|r|mux|e|g|group)\.(get|post|put|patch|delete|all|handlefunc|handle)$", re.I)
 SUBSCRIBE = re.compile(r"\.?(subscribe|consume|on|process|addlistener|register_consumer|consumer|queuesubscribe|basicconsume)$", re.I)
 TIMER = re.compile(r"(^|\.)(setinterval|schedule\w*|cron\w*|every|addfunc|scheduleatfixedrate|schedulewithfixeddelay|add_job|recurringjob\w*)$", re.I)
+REDIS_LOOK = {"get", "hget", "hgetall", "mget", "exists", "llen", "scard", "zscore", "zcard", "hexists", "sismember", "strlen", "hlen", "getrange"}
+REDIS_PUT = {"set", "hset", "mset", "hmset", "setex", "psetex", "lset", "getset", "setrange"}                  # they put a value over whatever is there
 HOT = re.compile(r"pay|stock|inventor|balance|wallet|account|credit|coupon|quota|seat|ticket|lease|lock|job|queue|task|order|reserv|invoice|ledger|subscri|schedul|instance|state|status|counter|sequence|token|budget|refund", re.I)
 snake = lambda s: re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", s).lower()
 
@@ -246,6 +248,7 @@ def read_file(job):
     for f in out["fns"] + [top]:
         body = b"\n".join(lines[f["line"] - 1:f["end"]]).decode("utf-8", "replace") if f is not top else ""
         if TX.search(body): f["flags"].append("tx"); f.setdefault("txl", inside_transaction(body, f["line"]))
+        elif len(re.findall(r"\.commit\(\)", body)) == 1 and not re.search(r"autocommit\s*=\s*True|auto_?commit\(true", body, re.I): f["flags"].append("tx")      # one commit at the end: the driver opened a transaction
         if MUTEX.search(body): f["flags"].append("mutex")
         if LOCK.search(body): f["flags"].append("lock")
         if re.search(r"\b(idempoten\w*|dedup\w*|already_?processed|processed_?(events?|messages?))\b", body, re.I): f["flags"].append("once")
@@ -439,6 +442,8 @@ class Project:
             if (re.search(r"redis|\brdb\b|jedis|opsfor|stringredistemplate|rediscache", full, re.I) or x["redis"] and re.search(r"(conn(ection)?|pipe(line)?|client|multi|tx|transaction|cache|^r|^p)$", re.sub(r"\(.*", "", last), re.I) and (n not in ("set", "delete", "copy", "append", "publish", "move", "persist", "rename", "restore", "expire", "del") or "pipe" in last.lower() or args[:1] in "\"'`f")) and (n in REDIS or n in ("setifabsent", "increment", "decrement", "leftpush", "rightpop", "convertandsend", "put", "delete", "setobject", "deleteobject")):
                 lit = re.match(r"[^\"'`]{0,30}([\"'`])(.*?)\1", args); key = shape(lit[2]) if lit else redis_key(args.split(",")[0], x)
                 x["w"].append(["redis " + n, "redis:" + key, "", ["once"] if n in ("setnx", "setifabsent") or re.search(r"['\"]nx['\"]|nx\s*[:=]\s*true", args, re.I) else ["relative"] if n.startswith(("incr", "decr", "hincr")) else [], "redis"]); done = True
+            elif n in REDIS_LOOK and args[:1] in "\"'`" and (re.search(r"redis|\brdb\b|jedis", recv, re.I) or x["redis"] and re.search(r"(conn(ection)?|client|^r)$", re.sub(r"\(.*", "", last), re.I)):
+                x["r"].append(["redis:" + shape(re.match(r"([\"'`])(.*?)\1", args)[2]) if re.match(r"([\"'`])(.*?)\1", args) else "redis:?", False, "redis"])
             elif n in SURESEND or n in SEND and SENDER.search(f"{last} {typ}") and (n != "add" or x["path"].endswith((".ts", ".js", ".mjs", ".tsx", ".php")) and re.search(r"queue$", last, re.I)): x["fx"].append(["message", full[-60:], line]); done = True
             elif OUTSIDE.search(full) and not re.search(r"router|app\.|server|request\.|req\.", recv, re.I): x["fx"].append(["outside call", full[-60:], line]); done = True
             if not done and (W_VERB.match(re.sub("Async$", "", name)) or R_VERB.match(name)): done = self.orm(x, recv, last, var, typ, name, args, line, ent)
@@ -538,7 +543,7 @@ class Project:
             for t, l, f in reads: rd[t].append((l, f))
             branch = any("if" in self.fn[i]["flags"] for i in seen)
             for a in acts:
-                a["rmw"] = bool(rd.get(a["thing"])) and branch and not a["verb"].startswith(("insert", "redis")) and not a["flags"] & {"lock", "mutex", "condition", "relative"} and not any(l for l, _ in rd[a["thing"]])
+                a["rmw"] = bool(rd.get(a["thing"])) and branch and not a["verb"].startswith("insert") and (a["how"] != "redis" or a["verb"].split()[-1] in REDIS_PUT and "pipe" not in a["f"]["flags"]) and not a["flags"] & {"lock", "mutex", "condition", "relative", "once"} and not any(l for l, _ in rd[a["thing"]])
                 a["check_insert"] = bool(rd.get(a["thing"])) and branch and a["verb"].startswith(("insert", "save", "create", "add")) and not a["flags"] & {"once", "lock", "mutex"}
             db = [a for a in acts if a["how"] != "redis"]; msg = [z for z in fx if z[0] == "message"]; ext = [z for z in fx if z[0] == "outside call"]
             steps = {}                                                              # writes that one place makes one after the other
@@ -650,6 +655,11 @@ def rank(a): return 4 * a.get("rmw", False) + 2 * a.get("check_insert", False) +
 def kind(f): return f["entry"][0] if f["entry"] else "caller"
 def label(f): return (f["cls"] + "." if f["cls"] else "") + f["name"]
 def where(f): return f"{f['path']}::{label(f)}"
+def text_sha(root, f):
+    """The text of one function, so that a proof or a note can tell when it has changed."""
+    try: L = open(os.path.join(root, f["path"]), "rb").read().split(b"\n")[f["line"] - 1:f["end"]]
+    except OSError: return ""
+    return hashlib.sha1(b"\n".join(x.strip() for x in L)).hexdigest()[:12]
 def at(f): return f"{f['path']}:{f['line']}"
 def family(p):
     e = os.path.splitext(p)[1].lower(); l = EXT.get(e, e); return {"kotlin": "java", "scala": "java", ".xml": "java", "typescript": "javascript", "tsx": "javascript", "cpp": "c"}.get(l, l)
@@ -738,7 +748,7 @@ def context(P, g):
         for n, a in (("A", g["a"]), ("B", g["b"])):
             if n == "B" and g["b"] is g["a"]: L.append("   B       the same action, at the same time"); continue
             L.append(f"   {n}       {kind(a['start'])}: " + " -> ".join(f"{label(P.fn[i])} ({at(P.fn[i])})" for i in route(a)) + (f"   and {len(a['starts']) - 1} other ways in" if len(a["starts"]) > 1 else "")); L.append(f"           {a['verb']} {a['thing']}: {', '.join(sorted(a['flags'])) or 'no lock, no condition'}{', in a transaction' if a['tx'] else ''}" + (f"\n           {a['q'][:200]}" if a["q"] else ""))
-        L += ([f"   also against {', '.join(sorted({label(z['f']) for z in g['against'] if z is not g['b']})[:8])}"] if len(g["against"]) > 1 else []) + ["   test    wire_test.py with modes pause and kill; put A and every action it can meet in the plan"]
+        L += ([f"   also against {', '.join(sorted({label(z['f']) for z in g['against'] if z is not g['b']})[:8])}"] if len(g["against"]) > 1 else []) + [f"   test    prove.py new PROJECT {g['id']} writes the plan. Add every action that A can meet"]
     else: L += [f"   starts  {kind(g['start'])}: {label(g['start'])} ({at(g['start'])})", f"   where   {g['at'][3]['path']}:{g['at'][2]}", f"   test    wire_test.py --only is not needed; use mode {g['mode']} ({g['fact']}, {g['principle']})".replace("--only is not needed; use mode", "mode")]
     return "\n".join(L)
 

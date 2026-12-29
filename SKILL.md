@@ -1,6 +1,6 @@
 ---
 name: data-systems-architect
-description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "check my change before I merge", "map this whole project", "reverse engineer this", "should we shard or cache", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
+description: Design, review, build, debug or teach data systems (databases, replication, sharding, transactions, queues, streams, batch) from first principles. Use for "design a system for...", "plan this migration", "can we restore this", "is it true that", "will this scale", "which database", "review this architecture", "why did we lose or duplicate data", "find a bug in this project", "hunt for race conditions" in any language, "check my change before I merge", "prove this is a bug", "map this whole project", "reverse engineer this", "should we shard or cache", "check my database settings", "is Kafka or Redis safe for this", or when learning data-intensive application concepts.
 ---
 
 # Data Systems Architect
@@ -19,6 +19,7 @@ Load only what the route names.
 | judge or fix something that exists | **Review** | [references/review.md](references/review.md) |
 | hunt for an unreported fault in a codebase | **Find** | [references/find.md](references/find.md) |
 | check one change before it is merged | **Guard** | [references/guard.md](references/guard.md) |
+| prove or clear one question by running it | **Prove** | [references/prove.md](references/prove.md) |
 | recover the design and gaps of a whole project | **Survey** | [references/whole-project.md](references/whole-project.md) |
 | understand an idea | **Teach** | [references/teach.md](references/teach.md), then one principle file |
 | run, migrate, repair, restore or rescue a live system | **Operate** | [references/operate.md](references/operate.md) |
@@ -55,11 +56,9 @@ The seven facts: [references/facts.md](references/facts.md). Sources and video t
 ## Design mode
 
 1. Run `python scripts/new_design.py <name> <target-folder>`.
-2. Open the new workspace's `CLAUDE.md` and follow it. It routes from there.
-3. Stop at every human check. The person reads and edits each output before the next stage starts.
-4. After each stage run `python _scripts/check_design.py`. Fix what it reports before asking for the check.
-
-One decision only? Use Decide mode.
+2. Open its `CLAUDE.md` and follow it.
+3. Stop at every human check: the person edits each output before the next stage.
+4. After each stage run `python _scripts/check_design.py` and fix what it reports.
 
 ## Decision format
 

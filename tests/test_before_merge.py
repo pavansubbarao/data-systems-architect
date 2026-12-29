@@ -33,7 +33,7 @@ def project(tmp_path, monkeypatch):
     git(d, "init", "-q"); git(d, "add", "."); git(d, "commit", "-qm", "start"); return d
 
 
-def test_nothing_changed(project): assert ask(project) == (0, dict(base=ask(project)[1]["base"], added=[], closed=[], read=[]))
+def test_nothing_changed(project): assert ask(project) == (0, dict(base=ask(project)[1]["base"], added=[], proven_safe=[], closed=[], read=[]))
 
 
 def test_a_harmless_change_is_quiet(project):

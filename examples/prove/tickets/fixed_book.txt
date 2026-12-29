@@ -1,0 +1,4 @@
+app.post("/book", async () => {
+  if (Number(await redis.decr("seats")) < 0) { await redis.incr("seats"); return "sold out"; }
+  return "booked";
+});

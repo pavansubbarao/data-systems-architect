@@ -1,0 +1,8 @@
+def redeem():
+    db = psycopg2.connect(os.environ["DATABASE_URL"]); cur = db.cursor()
+    cur.execute("UPDATE coupon SET left_uses = left_uses - 1 WHERE code = 'SPRING' AND left_uses > 0")
+    if cur.rowcount == 0:
+        return "none left"
+    cur.execute("INSERT INTO redemption (code) VALUES ('SPRING')")
+    db.commit()
+    return "redeemed"

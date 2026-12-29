@@ -23,10 +23,10 @@ A line here is a question, not a verdict. `wire_test.py` answers it by running t
 Exit code 0: no alert. 1: an alert. 2: could not look.
 Needs git, and: pip install -r requirements.txt
 """
-import argparse, collections, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, io
+import argparse, collections, glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import survey
-from survey import Project, at, label, oneline, route, why
+from survey import Project, at, label, oneline, route, text_sha, where, why
 
 STORY = {   # what somebody notices, and the usual cure
     "pair": ("Two of these at the same moment can both act on the same old answer. One change is lost, or a rule is broken.", "Do it in one conditional statement, or take the lock before reading."),
@@ -58,6 +58,17 @@ def find_base(folder, asked):
 
 def look(folder, out):
     P = Project(folder, out); P.load(); return P
+
+
+def kept(folder, new):
+    """Proofs that prove.py left in the project, by row: its folder, what the run said, and whether the code is still the same."""
+    out, by = {}, {where(f): f for f in new.fn}
+    for d in glob.glob(os.path.join(folder, ".data-brain", "03_test", "proofs", "*-*")):
+        try: plan, res = json.load(open(os.path.join(d, "plan.json"))), json.load(open(os.path.join(d, "result.json")))
+        except (OSError, ValueError): continue
+        same = all(f["where"] in by and text_sha(new.root, by[f["where"]]) == f["text"] for f in res["functions"])
+        if res["state"] in ("bug", "clean"): out[plan["about"]["row"]] = dict(folder=os.path.relpath(d, folder), number=os.path.basename(d).split("-")[0], said=res["state"], current=same)
+    return out
 
 
 def touched(folder, base):
@@ -193,20 +204,22 @@ def main():
         base = find_base(folder, o.base); names = set(git(folder, "diff", "--name-only", "--relative", base, "--", ".").splitlines()) | set(git(folder, "ls-files", "-o", "--exclude-standard").splitlines())
         code = {n for n in names if os.path.splitext(n)[1].lower() in survey.EXT or n.endswith((".sql", ".xml", ".prisma"))}
         if not code:
-            print(json.dumps(dict(base=base, added=[], closed=[], read=[])) if o.json else "No source code has changed."); sys.exit(0)
+            print(json.dumps(dict(base=base, added=[], proven_safe=[], closed=[], read=[])) if o.json else "No source code has changed."); sys.exit(0)
         store = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "data-systems-architect", hashlib.sha1(folder.encode()).hexdigest()[:12]); os.makedirs(store, exist_ok=True)
         with tempfile.TemporaryDirectory() as d:
             tarfile.open(fileobj=io.BytesIO(git(folder, "archive", base, ".", text=False))).extractall(d, filter="data")
             new = look(folder, store); old_store = tempfile.mkdtemp(dir=d, prefix=".store"); shutil.copy(os.path.join(store, "cache.json"), old_store); old = look(d, old_store)
     except (RuntimeError, OSError, tarfile.TarError) as e: print(f"Could not compare: {e}", file=sys.stderr); sys.exit(2)
     lines = touched(folder, base); added, closed = compare(old, new, lines); reads, total = brief(new, lines, o.brief); weak = [g for g in added if not loud(g)]; added = added if o.all else [g for g in added if loud(g)]
-    if o.json: print(json.dumps(dict(base=base, files=len(code), added=[dict(score=g["score"], gap=oneline(g), why=why(g), fact=fact(g), where=spot(g), seen=STORY.get(g["kind"], ("", ""))[0], cure=STORY.get(g["kind"], ("", ""))[1], mode=mode(g)) for g in added], closed=[oneline(g) for g in closed], read=reads), indent=1)); sys.exit(bool(added))
+    K = kept(folder, new); proof = lambda g: K.get(oneline(g).split(" against ")[0]); safe = [g for g in added if proof(g) and proof(g)["said"] == "clean" and proof(g)["current"]]; added = [g for g in added if g not in safe]
+    if o.json: print(json.dumps(dict(base=base, files=len(code), added=[dict(score=g["score"], gap=oneline(g), why=why(g), fact=fact(g), where=spot(g), seen=STORY.get(g["kind"], ("", ""))[0], cure=STORY.get(g["kind"], ("", ""))[1], mode=mode(g), proof=proof(g)) for g in added], proven_safe=[dict(gap=oneline(g), proof=proof(g)) for g in safe], closed=[oneline(g) for g in closed], read=reads), indent=1)); sys.exit(bool(added))
     print(f"{len(code)} changed files, compared with {base[:9]}.")
     if not added: print("No alert." + (f" ({len(weak)} weaker: --all)" if weak else ""))
     for n, g in enumerate(added[:o.top], 1):
         s = STORY.get(g["kind"], (why(g), "")); L = spot(g)
-        print(f"\n{n}. {oneline(g)}\n   What could happen  {s[0]}\n   Where              {L[0]}" + "".join(f"\n                      {x}" for x in L[1:]) + f"\n   Why I ask          {why(g)}\n   The fact behind it {fact(g)}\n   Usual cure         {s[1]}\n   Prove it           wire_test.py --mode {mode(g)}")
+        print(f"\n{n}. {oneline(g)}\n   What could happen  {s[0]}\n   Where              {L[0]}" + "".join(f"\n                      {x}" for x in L[1:]) + f"\n   Why I ask          {why(g)}\n   The fact behind it {fact(g)}\n   Usual cure         {s[1]}\n   " + (f"Proven             it goes wrong when run. Watch {proof(g)['folder']}/replay.html" if proof(g) and proof(g)["current"] else f"Old proof          proof {proof(g)['number']} said {proof(g)['said']}, but this code has changed since. Run: prove.py rerun {o.project} {proof(g)['number']}" if proof(g) else f"Prove it           prove.py new {o.project} {(g['a']['f'] if g['kind'] == 'pair' else g['at'][3])['path']}:{(g['a']['f'] if g['kind'] == 'pair' else g['at'][3])['line']}"))
     if len(added) > o.top: print(f"\n{len(added) - o.top} more: --top {len(added)}")
+    if safe: print("\nProven safe by a run, and unchanged since: " + "; ".join(f"{oneline(g)} (proof {proof(g)['number']})" for g in safe))
     if closed: print("\nThis change closes: " + "; ".join(oneline(g) for g in closed[:5]) + (f" and {len(closed) - 5} more" if len(closed) > 5 else ""))
     if reads:
         print(f"\nChanged code that saves data: {total}. An alert only knows simple shapes, so read these{' first' if total > len(reads) else ''}:")
