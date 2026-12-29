@@ -67,7 +67,7 @@ def kept(folder, new):
         try: plan, res = json.load(open(os.path.join(d, "plan.json"))), json.load(open(os.path.join(d, "result.json")))
         except (OSError, ValueError): continue
         same = all(f["where"] in by and text_sha(new.root, by[f["where"]]) == f["text"] for f in res["functions"])
-        if res["state"] in ("bug", "clean"): out[plan["about"]["row"]] = dict(folder=os.path.relpath(d, folder), number=os.path.basename(d).split("-")[0], said=res["state"], current=same)
+        if res["state"] in ("bug", "clean", "answers"): out[plan["about"]["row"]] = dict(folder=os.path.relpath(d, folder), number=os.path.basename(d).split("-")[0], said=res["state"], current=same)
     return out
 
 
@@ -217,7 +217,7 @@ def main():
     if not added: print("No alert." + (f" ({len(weak)} weaker: --all)" if weak else ""))
     for n, g in enumerate(added[:o.top], 1):
         s = STORY.get(g["kind"], (why(g), "")); L = spot(g)
-        print(f"\n{n}. {oneline(g)}\n   What could happen  {s[0]}\n   Where              {L[0]}" + "".join(f"\n                      {x}" for x in L[1:]) + f"\n   Why I ask          {why(g)}\n   The fact behind it {fact(g)}\n   Usual cure         {s[1]}\n   " + (f"Proven             it goes wrong when run. Watch {proof(g)['folder']}/replay.html" if proof(g) and proof(g)["current"] else f"Old proof          proof {proof(g)['number']} said {proof(g)['said']}, but this code has changed since. Run: prove.py rerun {o.project} {proof(g)['number']}" if proof(g) else f"Prove it           prove.py new {o.project} {(g['a']['f'] if g['kind'] == 'pair' else g['at'][3])['path']}:{(g['a']['f'] if g['kind'] == 'pair' else g['at'][3])['line']}"))
+        print(f"\n{n}. {oneline(g)}\n   What could happen  {s[0]}\n   Where              {L[0]}" + "".join(f"\n                      {x}" for x in L[1:]) + f"\n   Why I ask          {why(g)}\n   The fact behind it {fact(g)}\n   Usual cure         {s[1]}\n   " + (f"Proven             it goes wrong when run. Watch {proof(g)['folder']}/replay.html" if proof(g) and proof(g)["current"] and proof(g)["said"] == "bug" else f"Run already        the saved data stayed right, but the callers got other answers: {proof(g)['folder']}/RESULT.md" if proof(g) and proof(g)["current"] else f"Old proof          proof {proof(g)['number']} said {proof(g)['said']}, but this code has changed since. Run: prove.py rerun {o.project} {proof(g)['number']}" if proof(g) else f"Prove it           prove.py new {o.project} {(g['a']['f'] if g['kind'] == 'pair' else g['at'][3])['path']}:{(g['a']['f'] if g['kind'] == 'pair' else g['at'][3])['line']}"))
     if len(added) > o.top: print(f"\n{len(added) - o.top} more: --top {len(added)}")
     if safe: print("\nProven safe by a run, and unchanged since: " + "; ".join(f"{oneline(g)} (proof {proof(g)['number']})" for g in safe))
     if closed: print("\nThis change closes: " + "; ".join(oneline(g) for g in closed[:5]) + (f" and {len(closed) - 5} more" if len(closed) > 5 else ""))

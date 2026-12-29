@@ -1,4 +1,5 @@
 app.post("/book", async () => {
-  if (Number(await redis.decr("seats")) < 0) { await redis.incr("seats"); return "sold out"; }
-  return "booked";
+  // One step inside Redis: nobody can come between the check and the change, and it cannot stop halfway.
+  const got = await redis.eval("if tonumber(redis.call('get','seats')) > 0 then redis.call('decr','seats') redis.call('incr','sold') return 1 else return 0 end");
+  return got === "1" ? "booked" : "sold out";
 });

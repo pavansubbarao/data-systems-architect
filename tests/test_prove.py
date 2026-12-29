@@ -18,7 +18,35 @@ def test_blanks_are_found_and_passwords_stay_out():
     from urllib.parse import urlsplit
     assert prove.blanks(dict(setup="set seats FILL_start", actions=dict(A="curl /x/FILL_id"), about=dict(why="FILL in prose does not count"))) == ["FILL_id", "FILL_start"]
     url = prove.pg_url(urlsplit("postgres://shop:hunter2@db.internal:5433/shop")); assert url == "postgres://shop:$PGPASSWORD@127.0.0.1:$PORT/shop_proof" and "hunter2" not in url
-    assert "FILL_database_proof" in prove.pg_url(None)
+    assert prove.pg_url(None) == "FILL_proof_database"
+
+
+def test_habits_of_a_framework_become_a_command(tmp_path):
+    import types
+    (tmp_path / "bin").mkdir(); (tmp_path / "bin" / "rails").write_text(""); S = types.SimpleNamespace(label=lambda s: s["label"])
+    P = types.SimpleNamespace(root=str(tmp_path), files=lambda: ["shop/manage.py"]); f = lambda label, path, entry=None: dict(label=label, path=path, entry=entry, name=label.split(".")[-1])
+    assert prove.call(P, S, f("Command.handle", "shop/core/management/commands/sweep.py")) == "python3 shop/manage.py sweep"
+    assert prove.call(P, S, f("charge", "shop/pay/tasks.py", ["message", "@shared_task"])) == 'python3 shop/manage.py shell -c "from pay.tasks import charge; charge(FILL_arguments_of_charge)"'
+    assert "mutation { orderCancel(FILL_arguments_of_OrderCancel)" in prove.call(P, S, f("OrderCancel.perform_mutation", "shop/api/order.py"))
+    assert prove.call(P, S, f("OrderViewSet.destroy", "shop/api/views.py")).endswith("-X DELETE http://127.0.0.1:$APP_PORT/FILL_path_to_OrderViewSet_destroy")
+    assert prove.call(P, S, f("SyncJob.perform", "app/jobs/sync_job.rb")) == 'bin/rails runner "SyncJob.perform_now(FILL_arguments_of_SyncJob)"'
+    assert prove.call(P, S, f("Ledger.post", "src/Ledger.java")) == "FILL_command_that_runs_Ledger_post"                    # no habit that I know: the whole command is a blank
+
+
+def test_what_is_true_for_the_project_is_asked_once(tmp_path):
+    import types
+    P = types.SimpleNamespace(out=str(tmp_path)); d = tmp_path / "03_test" / "proofs"; d.mkdir(parents=True)
+    plan = dict(setup="fresh FILL_proof_database", service="FILL_setting_that_sends_the_program_to_the_proof_database run", actions=dict(A="curl /x/FILL_id"), observe='see "postgres://shop@127.0.0.1:$PORT/shop_proof" t')
+    assert len(prove.blanks(prove.known(P, plan))) == 3
+    (d / "_project.json").write_text(json.dumps({"FILL_proof_database": "postgres://me@127.0.0.1:$PORT/dev_proof", "FILL_setting_that_sends_the_program_to_the_proof_database": 'DB="x y"'}))
+    done = prove.known(P, plan); assert prove.blanks(done) == ["FILL_id"] and done["service"] == 'DB="x y" run'
+    assert "me@127.0.0.1:$PORT/dev_proof" in done["observe"] and "shop_proof" not in done["observe"]            # the address given to `start` wins
+
+
+def test_wrong_data_is_a_bug_and_other_answers_are_not():
+    normal = ['{"A": ["ok", "done"], "B": ["ok", "already cancelled"], "state": "stock 5"}']; got = lambda state: [dict(normal=normal, leads=[dict(outcome='{"A": ["ok", "done"], "B": ["ok", "done"], "state": "%s"}' % state)])]
+    assert prove.judge(1, got("stock 8")) == "bug" and prove.judge(1, got("stock 5")) == "answers"
+    assert prove.judge(0, [dict(normal=normal, leads=[])]) == "clean" and prove.judge(2, []) == "not tested"
 
 
 def test_it_only_drops_what_it_made():
@@ -39,6 +67,7 @@ def test_a_clean_proof_answers_the_alert_until_the_code_changes(project):
     proof(project, "clean", [dict(where="views.py::redeem", text="what it was before")]); code, out = ask(project)
     assert code == 1 and out["added"][0]["proof"]["current"] is False
     proof(project, "bug", []); code, out = ask(project); assert code == 1 and out["added"][0]["proof"]["said"] == "bug"
+    proof(project, "answers", []); code, out = ask(project); assert code == 1 and out["added"][0]["proof"]["said"] == "answers"
 
 
 @pytest.mark.skipif(not all(map(shutil.which, ("redis-server", "redis-cli", "node", "curl"))), reason="needs redis-server, redis-cli, node and curl")

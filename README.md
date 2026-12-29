@@ -103,18 +103,23 @@ It found the Redis address, how to start the server, the web address of the func
 python3 scripts/prove.py run path/to/project 1
 
 # Proof 1: BUG
-- A + A, pause: 2 places tried, 1 went wrong
-  - got:               A booked, B booked, 0 seats
-  - a normal run gives: A booked, B sold out, 0 seats
+- A + A, pause: 3 places tried, 1 went wrong
+  - got:                A booked, B booked.   0 seats left, 2 sold
+  - a normal run gives: A booked, B sold out. 0 seats left, 1 sold
+- A + A, kill: 3 places tried, 1 went wrong
+  - got:                0 seats left, nothing sold
 ```
 
-(Shortened.) One seat, two tickets. The folder now holds the replay page and a test.
+(Shortened.) One seat, two tickets. And when the server dies halfway, the seat is gone but no ticket was sold. The folder now holds the replay page and a test.
 
 - **It remembers.** Fix the code and `prove.py status` says the proof is old. `prove.py rerun` says `FIXED`. Put `rerun` in CI.
 - **It stops repeating itself.** `before_merge.py` reads the proofs. A question that a run has cleared is listed as proven safe, until that code changes.
+- **It tells data from talk.** Wrong saved data is a `bug`. Right data with other answers is called `answers`, and you decide.
 - **It leaves your data alone.** For Postgres it works on a copy called `name_proof`. A password is never written to a file.
 
-[examples/prove](examples/prove) runs this whole loop on two small programs, JavaScript with Redis and Python with Postgres. One needed one blank, the other none. Those are the only two it has been run on from start to end: on a real project expect more blanks, such as how to sign in. See [references/prove.md](references/prove.md).
+[examples/prove](examples/prove) runs this whole loop on two small programs, JavaScript with Redis and Python with Postgres. One needs one blank, the other none.
+
+**On large projects it does less.** We tried it on 65 questions from 11 large open source projects. No plan came out complete: about 2 blanks were left per proof (which arguments, which web address), and about 1 more per project. One question was then taken to the end on a large Python project, with an AI assistant filling the blanks. It filled 2 blanks and corrected 2 of the tool's guesses. The run then showed a real fault through the project's own web server, in 11 minutes, and later showed that the fix holds. See [references/prove.md](references/prove.md).
 
 ## Recover the design of a whole project
 
