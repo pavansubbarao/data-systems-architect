@@ -68,7 +68,7 @@ def do_see(url, tables):
     for t in tables:
         if not re.fullmatch(r"\w+", t): raise Stop(f"Not a table name: {t}")
         real = (psql(url, f"select table_name from information_schema.tables where table_schema = any(current_schemas(false)) and (table_name = '{t}' or replace(table_name, '_', '') ~ ('{t.replace('_', '')}' || 's?$')) order by table_name <> '{t}', length(table_name) limit 2") or "").split()
-        if real and real[0] != t: print(f"({t} is called {real[0]} here)"); t = real[0]                       # a model called fulfillment may live in order_fulfillment
+        if real and real[0] != t: print(f"({t} is called {real[0]} here)"); t = real[0]                       # a model called invoice may live in billing_invoice
         cols = (psql(url, f"select string_agg(quote_ident(column_name), ',' order by ordinal_position) from information_schema.columns where table_name = '{t}' and table_schema = any(current_schemas(false)) and data_type !~ 'timestamp|^date$|^time|interval' and coalesce(column_default, '') !~* 'nextval|uuid|random|now\\(' and is_identity = 'NO'") or "").strip()
         if not cols: print(f"{t}: no such table, or only columns that differ by themselves"); continue
         n = int(psql(url, f'select count(*) from "{t}"')); print(f"{t}: {n} rows" + (" (the first 200)" if n > 200 else ""))
